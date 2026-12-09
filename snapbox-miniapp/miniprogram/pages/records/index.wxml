@@ -1,0 +1,71 @@
+<sb-header title="收纳" />
+<view class="screen inbox">
+  <view wx:if="{{!authenticated}}" class="sheet guest-inbox">
+    <view class="guest-summary">
+      <view class="guest-icon" aria-hidden="true"><sb-icon name="inbox" size="36" /></view>
+      <view class="guest-copy"><text class="guest-title">私人收纳</text><text class="guest-note">{{recovery === 'checking' ? '恢复登录中' : (recovery === 'retry' ? '暂时无法连接' : '登录后查看你保存的内容')}}</text></view>
+    </view>
+    <view class="guest-actions">
+      <button size="mini" class="sb-button api-inline" bindtap="capture" hover-class="pressed">先记一条</button>
+      <button size="mini" class="sb-button api-primary" bindtap="login" hover-class="pressed">{{recovery === 'idle' ? '微信登录' : '恢复登录'}}</button>
+    </view>
+  </view>
+  <block wx:else>
+    <view class="sheet search-line">
+      <sb-icon class="search-icon" name="search" size="34" />
+      <input class="search-input" value="{{keyword}}" maxlength="100" placeholder="搜标题、内容、标签" confirm-type="search" bindinput="inputSearch" bindconfirm="find" />
+      <button wx:if="{{keyword}}" size="mini" class="sb-button clear-search" aria-label="清空搜索" bindtap="clearSearch" hover-class="pressed"><sb-icon name="close" size="25" /></button>
+      <button size="mini" class="sb-button submit-search" bindtap="find" hover-class="pressed">搜索</button>
+    </view>
+    <view class="filter-strip">
+      <button size="mini" class="sb-button filter-trigger {{type.id !== 'all' ? 'filter-active' : ''}}" data-kind="type" bindtap="openFilter" aria-label="{{'类型：' + type.name}}" hover-class="pressed">
+        <view class="filter-copy"><text class="filter-label">类型</text><text class="filter-value">{{type.id === 'all' ? '全部' : type.name}}</text></view><sb-icon class="filter-chevron" name="chevron" size="22" />
+      </button>
+      <button size="mini" class="sb-button filter-trigger {{status.id !== 'open' ? 'filter-active' : ''}}" data-kind="status" bindtap="openFilter" aria-label="{{'状态：' + status.name}}" hover-class="pressed">
+        <view class="filter-copy"><text class="filter-label">状态</text><text class="filter-value">{{status.name}}</text></view><sb-icon class="filter-chevron" name="chevron" size="22" />
+      </button>
+      <button size="mini" class="sb-button filter-trigger {{tag.id !== 'all' ? 'filter-active' : ''}}" data-kind="tag" bindtap="openFilter" aria-label="{{'标签：' + tag.name}}" hover-class="pressed">
+        <view class="filter-copy"><text class="filter-label">标签</text><text class="filter-value">{{tag.id === 'all' ? '全部' : tag.name}}</text></view><sb-icon class="filter-chevron" name="chevron" size="22" />
+      </button>
+      <button size="mini" class="sb-button favorite-filter {{favorite ? 'favorite-active' : ''}}" bindtap="toggleFavorite" aria-label="{{favorite ? '取消仅看收藏' : '仅看收藏'}}" hover-class="pressed">
+        <sb-icon name="{{favorite ? 'star-on' : 'star'}}" size="32" /><text>收藏</text>
+      </button>
+    </view>
+    <view wx:if="{{items.length}}" class="{{current.contentType === 6 ? 'index-grid' : 'sheet index-list'}}">
+      <record-row class="index-item" wx:for="{{items}}" wx:key="id" item="{{item}}" layout="{{current.contentType === 6 ? 'gallery' : 'catalog'}}" bind:open="open" />
+    </view>
+    <view wx:if="{{error}}" class="inbox-message"><text>{{error}}</text><button size="mini" class="sb-button inbox-retry" bindtap="retry" hover-class="pressed">重新加载</button></view>
+    <view wx:elif="{{loading}}" class="inbox-message"><text>加载中</text></view>
+    <view wx:elif="{{!items.length}}" class="inbox-message">
+      <text>{{hasFilters ? '没有符合条件的收纳' : '暂无收纳'}}</text>
+      <button wx:if="{{hasFilters}}" size="mini" class="sb-button inbox-retry" bindtap="resetFilters" hover-class="pressed">清除筛选</button>
+    </view>
+    <button size="mini" class="sb-button create" hover-class="pressed" aria-label="新建收纳" bindtap="create"><sb-icon name="plus-white" size="46" /></button>
+  </block>
+</view>
+<page-container show="{{authenticated && panelOpen}}" position="bottom" round="{{true}}" duration="{{200}}" overlay-style="background: rgba(22, 23, 27, .38);" bind:clickoverlay="closeFilter" bind:afterleave="closeFilter">
+  <view class="panel-body filter-panel">
+    <view class="panel-heading">
+      <text class="panel-title">{{panelKind === 'type' ? '内容类型' : (panelKind === 'status' ? '记录状态' : '标签')}}</text>
+      <button size="mini" class="sb-button panel-close" aria-label="关闭筛选" bindtap="closeFilter" hover-class="pressed"><sb-icon name="close" size="32" /></button>
+    </view>
+    <view wx:if="{{panelKind !== 'tag'}}" class="filter-options-grid">
+      <button wx:for="{{panelKind === 'type' ? typeOptions : statusOptions}}" wx:key="id" size="mini" class="sb-button filter-option grid-option {{item.id === (panelKind === 'type' ? type.id : status.id) ? 'choice-selected' : ''}}" data-id="{{item.id}}" bindtap="chooseFilter" hover-class="pressed">
+        <sb-icon name="{{item.icon}}" size="30" /><text class="option-text">{{item.name}}</text><sb-icon wx:if="{{item.id === (panelKind === 'type' ? type.id : status.id)}}" name="check" size="23" />
+      </button>
+    </view>
+    <block wx:else>
+      <view wx:if="{{tags.length > 8}}" class="tag-search">
+        <sb-icon name="search" size="30" /><input class="tag-input" placeholder="搜索标签" maxlength="32" value="{{tagQuery}}" bindinput="searchTags" />
+      </view>
+      <scroll-view class="tag-options" scroll-y="{{true}}" style="height: {{(tagChoices.length > 6 ? 6 : tagChoices.length) * 46}}px">
+        <button wx:for="{{tagChoices}}" wx:key="id" size="mini" class="sb-button filter-option tag-option {{item.id === tag.id ? 'choice-selected' : ''}}" data-id="{{item.id}}" bindtap="chooseFilter" hover-class="pressed">
+          <sb-icon name="tag" size="29" /><text class="option-text">{{item.name}}</text><sb-icon wx:if="{{item.id === tag.id}}" name="check" size="24" />
+        </button>
+      </scroll-view>
+      <view wx:if="{{tagsLoading}}" class="tag-message">加载标签中</view>
+      <view wx:elif="{{tagsError}}" class="tag-message"><text>标签加载失败</text><button size="mini" class="sb-button inbox-retry" bindtap="refreshTags" hover-class="pressed">重试</button></view>
+      <view wx:elif="{{!tags.length || tagChoices.length === 1}}" class="tag-message">{{tags.length ? '没有匹配的标签' : '还没有标签'}}</view>
+    </block>
+  </view>
+</page-container>

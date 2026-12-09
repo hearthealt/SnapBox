@@ -1,0 +1,20 @@
+<view class="subscreen subgroup">
+  <button wx:if="{{!authenticated}}" size="mini" class="sb-button api-primary" bindtap="login" hover-class="pressed">去登录</button>
+  <view wx:elif="{{error}}" class="api-message">{{error}}<button size="mini" class="sb-button api-inline" bindtap="load" hover-class="pressed">重新加载</button></view>
+  <text wx:elif="{{editingExisting && !loaded}}" class="api-message">加载中</text>
+  <block wx:else>
+    <input class="control" value="{{title}}" placeholder="标题（可选）" aria-label="标题" maxlength="200" disabled="{{busy || retry}}" bindinput="changeTitle" />
+    <view class="sheet draft">
+      <textarea class="draft-content" value="{{content}}" placeholder="输入内容…" aria-label="正文" maxlength="20000" disabled="{{busy || retry}}" bindinput="changeContent" />
+      <attachment-strip items="{{files}}" removable="{{true}}" locked="{{busy || retry}}" bind:open="openMedia" bind:remove="removeMedia" />
+      <button size="mini" class="sb-button api-inline" disabled="{{busy || retry || selecting}}" bindtap="chooseImages" hover-class="pressed"><sb-icon name="image" size="32" />添加图片</button>
+    </view>
+    <textarea class="control note" value="{{note}}" placeholder="备注（可选）" aria-label="备注" maxlength="4000" disabled="{{busy || retry}}" bindinput="changeNote" />
+    <picker range="{{typeNames}}" value="{{typeIndex}}" disabled="{{busy || retry}}" bindchange="changeType"><view class="control edit-type"><text>类型</text><text>{{typeNames[typeIndex]}}</text></view></picker>
+    <view wx:if="{{tags.length}}" class="edit-tags">
+      <button wx:for="{{tags}}" wx:key="id" size="mini" class="sb-button tag-choice {{item.selected ? 'on' : ''}}" disabled="{{busy || retry}}" data-id="{{item.id}}" bindtap="toggleTag" hover-class="pressed">{{item.name}}</button>
+    </view>
+    <button size="mini" class="sb-button api-primary" disabled="{{busy || selecting || !canSave}}" loading="{{busy}}" bindtap="save" hover-class="pressed">{{retry ? '重试保存' : '保存'}}</button>
+    <button wx:if="{{retry}}" size="mini" class="sb-button api-inline" disabled="{{busy}}" bindtap="abandonRetry" hover-class="pressed">放弃重试</button>
+  </block>
+</view>

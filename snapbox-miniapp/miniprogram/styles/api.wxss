@@ -1,0 +1,5 @@
+/* 沿用原有黑白配色，登录、加载和重试只占一行。 */
+.sb-button.api-primary { min-height: 44px; padding: 0 24rpx; border-radius: 44rpx; background: #202022; color: #fff; font-size: 28rpx; font-weight: 600; }
+.sb-button.api-primary[disabled] { background: #202022; color: #fff; }
+.sb-button.api-inline { min-height: 44px; padding: 0 14rpx; color: #4a4a50; font-size: 26rpx; }
+.api-message { padding: 20rpx 12rpx; color: #68686e; text-align: center; font-size: 26rpx; }

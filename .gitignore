@@ -1,0 +1,51 @@
+# 环境凭据和本地配置：只提交空值模板。
+.env
+.env.*
+*.env
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+*.jks
+*.keystore
+/snapbox-miniapp/project.config.json
+project.private.config.json
+.local/
+
+# IDE 与系统文件
+.openidea/
+.idea/
+.vscode/
+*.iml
+.DS_Store
+Thumbs.db
+Desktop.ini
+
+# 构建、依赖、预览和日志
+target/
+node_modules/
+miniprogram_npm/
+.preview/
+coverage/
+*.class
+*.tsbuildinfo
+*.log
+*.log.*
+*.tmp
+*.pid
+
+# 运行数据和数据库备份：只放行版本化的结构 SQL。
+media-data/
+uploads/
+*.db
+*.db-shm
+*.db-wal
+*.sqlite*
+*.bak
+*.dump
+*.sql
+*.sql.gz
+*.sql.zip
+!/snapbox-server/database/snapbox-v1.sql
+!/snapbox-server/database/migrations/V*__*.sql

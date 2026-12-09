@@ -1,0 +1,57 @@
+{
+  "pages": [
+    "pages/index/index",
+    "pages/records/index",
+    "pages/mine/index",
+    "pages/account/index",
+    "pages/records/detail",
+    "pages/records/edit",
+    "pages/settings/index",
+    "pages/tags/index",
+    "pages/reminders/index",
+    "pages/trash/index"
+  ],
+  "window": {
+    "navigationBarTitleText": "SnapBox",
+    "navigationBarBackgroundColor": "#F4F4F6",
+    "navigationBarTextStyle": "black",
+    "backgroundColor": "#F4F4F6",
+    "backgroundTextStyle": "dark"
+  },
+  "tabBar": {
+    "color": "#636366",
+    "selectedColor": "#171719",
+    "backgroundColor": "#F9F9FA",
+    "borderStyle": "white",
+    "list": [
+      {
+        "pagePath": "pages/index/index",
+        "text": "首页",
+        "iconPath": "assets/icons/tab-home.png",
+        "selectedIconPath": "assets/icons/tab-home-on.png"
+      },
+      {
+        "pagePath": "pages/records/index",
+        "text": "收纳",
+        "iconPath": "assets/icons/tab-inbox.png",
+        "selectedIconPath": "assets/icons/tab-inbox-on.png"
+      },
+      {
+        "pagePath": "pages/mine/index",
+        "text": "我的",
+        "iconPath": "assets/icons/tab-user.png",
+        "selectedIconPath": "assets/icons/tab-user-on.png"
+      }
+    ]
+  },
+  "style": "v2",
+  "sitemapLocation": "sitemap.json",
+  "usingComponents": {
+    "sb-icon": "/components/sb-icon/index",
+    "sb-header": "/components/sb-header/index",
+    "record-row": "/components/record-row/index",
+    "voice-clip": "/components/voice-clip/index",
+    "attachment-strip": "/components/attachment-strip/index",
+    "reminder-form": "/components/reminder-form/index"
+  }
+}

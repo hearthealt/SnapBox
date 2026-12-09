@@ -1,0 +1,20 @@
+<sb-header title="我的" />
+<view class="screen profile">
+  <view class="identity">
+    <view class="avatar" aria-hidden="true">
+      <image wx:if="{{avatar}}" class="portrait" src="{{avatar}}" mode="aspectFill" binderror="avatarError" />
+      <sb-icon wx:else name="tab-user" size="40" />
+    </view>
+    <text class="nickname ellipsis-text">{{signedIn ? nickname : (recovery === 'checking' ? '恢复登录中' : (recovery === 'retry' ? '暂时无法连接' : '未登录'))}}</text>
+    <button wx:if="{{!signedIn}}" size="mini" class="sb-button api-primary" bindtap="account" disabled="{{working}}" hover-class="pressed">{{recovery === 'idle' ? '微信登录' : '恢复登录'}}</button>
+    <button wx:else size="mini" class="sb-button api-inline edit-account" bindtap="account" disabled="{{working}}" hover-class="pressed">编辑资料</button>
+  </view>
+  <view class="sheet manage-panel menu">
+    <button wx:for="{{menuItems}}" wx:key="id" class="manage-row" size="mini" hover-class="pressed" data-id="{{item.id}}" bindtap="openMenu">
+      <sb-icon name="{{item.icon}}" size="38" />
+      <text class="manage-label">{{item.label}}</text>
+      <sb-icon class="manage-chevron" name="chevron" size="26" />
+    </button>
+  </view>
+  <button wx:if="{{signedIn || recovery === 'retry'}}" class="sb-button profile-logout" size="mini" hover-class="pressed" disabled="{{working}}" bindtap="logout">退出登录</button>
+</view>

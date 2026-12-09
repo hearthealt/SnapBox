@@ -1,0 +1,21 @@
+@import "../../styles/controls.wxss";
+.attachments { display:flex; flex-wrap:wrap; gap:12rpx; padding:8rpx 0; }
+.media-tile { position:relative; display:flex; align-items:center; width:134rpx; min-height:134rpx; border-radius:16rpx; background:#eeeef1; }
+.sb-button.open-photo { width:134rpx; height:134rpx; border-radius:16rpx; overflow:hidden; }
+.media-photo { width:100%; height:100%; }
+.media-voice { width:auto; min-height:44px; padding:0 42px 0 8rpx; }
+.sb-button.voice-retry { min-height:44px; padding:0 14rpx; }
+.sb-button.remove-media { position:absolute; top:0; right:0; z-index:1; height:36px; width:36px; border-radius:14rpx; background:rgba(255,255,255,.94); }
+.media-status { position:absolute; bottom:4rpx; left:4rpx; padding:3rpx 8rpx; border-radius:8rpx; background:#202022; color:#fff; font-size:20rpx; pointer-events:none; }
+.media-voice .media-status { position:static; margin-left:6rpx; }
+
+
+/* 详情的大图模式不改首页和编辑页的附件缩略图尺寸。 */
+/* 使用整像素间距，避免 rpx 分别取整使两张图挤到两行。 */
+.gallery { gap: 6px; padding: 0; }
+.gallery .media-tile { width: calc(50% - 3px); min-height: 0; border-radius: 18rpx; background: #eff0f2; }
+.gallery .sb-button.open-photo { width: 100%; height: 222rpx; min-height: 44px; flex-direction: column; gap: 8rpx; border-radius: 18rpx; }
+.gallery-cover .media-tile { width: 100%; }
+.gallery-cover .sb-button.open-photo { height: 326rpx; }
+.gallery-open-label { font-size: 24rpx; color: #53565d; }
+.gallery .media-voice { box-sizing: border-box; width: 100%; min-height: 44px; padding: 0 8rpx 6rpx; background: #f4f4f6; }

@@ -1,0 +1,65 @@
+# SnapBox 后端 · 1.0.0
+
+当前接口：[OpenAPI](openapi-v1.yaml) / [中文接口契约](../docs/05-API接口契约.md)。当前数据库：[全量 SQL](database/snapbox-v1.sql) / [初始化与升级](database/README.md)。后端不提供演示登录；微信换码替身只在测试使用。
+
+## 本机运行
+
+1. 准备 Java 21、Maven 3.9.x、MySQL 8。全新库执行 [首版全量 SQL](database/snapbox-v1.sql)，已有首版库直接沿用，不重跑建表。
+2. 若尚无 `snapbox-server/.env`，复制 `.env.example` 后填自己的配置：
+
+   | 配置 | 用途 |
+   |---|---|
+   | `SNAPBOX_PROFILE` | 本机通常为 `local`；对外环境单独注入配置 |
+   | `SNAPBOX_SERVER_ADDRESS` / `SNAPBOX_SERVER_PORT` | 本机默认 `127.0.0.1:8080` |
+   | `SNAPBOX_DB_URL` / `SNAPBOX_DB_USER` / `SNAPBOX_DB_PASSWORD` | 运行账号与实际 MySQL 库；不要用 root 启动应用 |
+   | `SNAPBOX_WECHAT_APP_ID` / `SNAPBOX_WECHAT_APP_SECRET` | 相同小程序的真实登录凭据；只在服务端设置 |
+   | `SNAPBOX_CURSOR_SECRET` | `test`/`prod` 用 32–64 随机字节的标准 Base64 字符串；本机可用临时密钥 |
+   | `SNAPBOX_MEDIA_DIR` | 私有文件目录；留空默认 `snapbox-server/media-data/` |
+   | `SNAPBOX_WECHAT_REMINDERS_ENABLED` / `SNAPBOX_WECHAT_REMINDER_TEMPLATE_ID` / `SNAPBOX_WECHAT_REMINDER_TARGET_STATE` | 可选微信提醒；默认关闭，按[提醒专项](../docs/08-提醒与微信订阅消息.md)配置 |
+
+   `.env` 每行 `KEY=value`，不加 `export` 或引号。已有文件不要覆盖。环境变量可以覆盖 `.env`，改完重启；生产部署中凭据不随源码或小程序发布。
+3. **OpenIDEA/IDEA** 直接运行 `src/main/java/com/snapbox/SnapBoxApplication.java`。工作目录用 SnapBox 根目录或 `snapbox-server/`，应用会各自尝试 `./snapbox-server/.env` 和 `./.env`，二者都有时 `./.env` 优先。
+4. 启动后检查 `GET http://127.0.0.1:8080/healthz`。返回 `{"status":"UP"}` 表示可读取当前 9 张核心业务表；不代表微信换码或通知已通过真机验证。
+
+也可在 `snapbox-server/` 运行：
+
+```powershell
+mvn spring-boot:run
+# 或构建并运行发布产物
+mvn verify
+java -jar target/snapbox-server-1.0.0.jar
+```
+
+## 后端分层
+
+```text
+src/main/java/com/snapbox/
+  controller/          # HTTP 参数、调用服务、包装响应
+  service/             # 业务接口
+  service/impl/        # 事务、规则校验、收纳、认证、后台任务
+  mapper/              # MyBatis 查询与写入
+  entity/              # 数据库行与入库参数
+  dto/                 # 对外请求与响应
+  security/            # Bearer 会话、令牌与账号范围
+  integration/wechat/  # 微信换码、订阅消息和配置
+  storage/             # 私有文件及相对路径
+  config/              # Web 拦截、请求限制和错误定位
+src/main/resources/application.yml  # 环境与应用配置
+src/test/                           # 合成数据和接口、数据库回归
+database/snapbox-v1.sql               # 首版空库结构
+```
+
+服务端根据会话决定记录归属，不信任客户端指定的账号。图片和语音先暂存再随记录事务绑定；数据库只存文件相对路径。`/api/v1` 接口的 `X-Request-Id` 可用于定位后台日志，但不要发送真实换码凭证、令牌、OpenID 或原始上游响应。
+
+## 常见排查
+
+- `healthz` 失败：检查 `.env` 工作目录、MySQL 账号、密码和迁移版本。`using password: NO` 多数是密码未配置或启动时没加载到。
+- 健康检查通过但登录 `50300`：根据响应 `requestId` 查 `微信换码失败`。`missing_credentials` 表示后端没加载凭据；`transport` 检查去微信的网络；`upstream_errcode` 看数字错误码；`response_*` 检查上游 JSON 和网络代理。
+- 真机无法加载：检查小程序指定版本的 HTTPS API 源站和小程序后台合法域名。手机的 `127.0.0.1` 不是电脑的服务地址。
+- 提醒站内可见但微信不发：如果日志是 `微信提醒获取访问凭据失败`，先看 `reason`、`detail`、`wxCode` 排查后端取凭据；已取得凭据后再检查模板 ID、当次订阅授权和目标版本。见[提醒联调排错](../docs/08-提醒与微信订阅消息.md#5-openidea-本地联调排错)。
+
+## 验证与发布
+
+- `mvn verify` 验证 API 路由、规则、签名游标、微信适配器等；不自动请求真实微信。
+- 要运行真实 MySQL 集成测试，提供 `SNAPBOX_IT_DB_URL=jdbc:mysql://127.0.0.1:<端口>/snapbox_it_<十六进制>`（不附加连接参数）、`SNAPBOX_IT_DB_USER`、`SNAPBOX_IT_DB_PASSWORD`。测试只在全新空库加载 `database/snapbox-v1.sql`，不允许连接业务库；登录和微信送达走测试替身。测试只创建合成内容，数据库和附件均与业务环境隔离。
+- `/healthz`、应用日志与数据库/文件备份必须纳入部署检查。发布前的真机与环境核对见[发布运维](../docs/11-开发测试与发布运维.md)。

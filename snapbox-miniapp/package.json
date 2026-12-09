@@ -1,0 +1,13 @@
+{
+  "name": "snapbox-miniapp",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "check:project": "node tests/project.test.cjs",
+    "test": "node --disable-warning=ExperimentalWarning --test tests/*.test.cjs"
+  },
+  "engines": {"node": ">=22.18.0"},
+  "devDependencies": {"typescript":"5.9.3"}
+}

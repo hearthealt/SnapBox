@@ -1,0 +1,50 @@
+@import "../../styles/controls.wxss";
+@import "../../styles/api.wxss";
+@import "../../styles/panel.wxss";
+
+.inbox { padding-top: 8rpx; padding-bottom: 146rpx; }
+.guest-inbox { padding: 18rpx 22rpx 12rpx; border: 1rpx solid #e8e8eb; }
+.guest-summary { display: flex; gap: 16rpx; align-items: center; }
+.guest-icon { width: 72rpx; height: 72rpx; flex: none; border-radius: 20rpx; background: #eeeef1; display: flex; align-items: center; justify-content: center; }
+.guest-copy { display: flex; min-width: 0; flex-direction: column; gap: 3rpx; }
+.guest-title { font-size: 30rpx; font-weight: 650; }
+.guest-note { font-size: 25rpx; color: #68686e; }
+.guest-actions { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 8rpx; margin-top: 8rpx; }
+
+.search-line { display: flex; align-items: center; gap: 10rpx; padding: 0 9rpx 0 21rpx; min-height: 44px; border: 1rpx solid #e8e8eb; border-radius: 22rpx; }
+.search-icon { opacity: .72; }
+.search-input { flex: 1; min-width: 0; min-height: 44px; font-size: 28rpx; }
+.sb-button.clear-search { flex: none; min-width: 44px; min-height: 44px; margin-right: -8rpx; color: #65666e; }
+.sb-button.submit-search { flex: none; min-width: 48px; min-height: 44px; color: #25272b; font-size: 26rpx; font-weight: 600; }
+
+.filter-strip { display: flex; align-items: stretch; gap: 6px; margin: 12rpx 0 18rpx; }
+.sb-button.filter-trigger { flex: 1 1 0; min-width: 0; min-height: 48px; justify-content: space-between; gap: 5rpx; padding: 7rpx 12rpx; border: 1rpx solid #e7e7eb; border-radius: 18rpx; background: #fff; text-align: left; }
+.sb-button.filter-active { border-color: #cbd8e3; background: #eaf0f5; color: #293f53; }
+.filter-copy { flex: 1; min-width: 0; }
+.filter-label { display: block; color: #686971; font-size: 11px; line-height: 1.2; }
+.filter-value { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; font-weight: 630; line-height: 1.3; }
+.filter-chevron { flex: none; transform: rotate(90deg); opacity: .64; }
+.sb-button.favorite-filter { flex: none; width: 46px; min-height: 48px; flex-direction: column; gap: 3rpx; border: 1rpx solid #e7e7eb; border-radius: 18rpx; background: #fff; color: #4f5057; font-size: 11px; }
+.sb-button.favorite-active { color: #775221; border-color: #eadbc1; background: #f7eee0; }
+
+.index-list { overflow: hidden; border: 1rpx solid #e8e8eb; border-radius: 22rpx; }
+.index-list .index-item + .index-item { border-top: 1rpx solid #eeeef0; }
+.index-grid { display: flex; flex-wrap: wrap; gap: 8px; }
+.index-grid .index-item { width: calc(50% - 4px); min-width: 0; }
+.inbox-message, .tag-message { display: flex; align-items: center; justify-content: center; gap: 10rpx; min-height: 44px; color: #626269; text-align: center; font-size: 26rpx; }
+.inbox-message { margin-top: 14rpx; }
+.sb-button.inbox-retry { min-height: 44px; padding: 0 12rpx; color: #33363e; font-size: 26rpx; font-weight: 600; }
+.sb-button.create { position: fixed; right: 28rpx; bottom: 24rpx; z-index: 2; width: 106rpx; height: 106rpx; min-width: 48px; min-height: 48px; color: #fff; background: #202022; border-radius: 50%; box-shadow: 0 6rpx 16rpx rgba(12,13,18,.17); }
+
+.filter-options-grid { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 6rpx; }
+.sb-button.filter-option { justify-content: flex-start; min-height: 44px; gap: 10rpx; padding: 6rpx 16rpx; border: 1rpx solid #eeeef1; border-radius: 16rpx; background: #f6f6f8; color: #36373d; text-align: left; font-size: 27rpx; }
+.sb-button.grid-option { flex: none; width: calc(50% - 4px); }
+.sb-button.choice-selected { border-color: #cbd8e3; background: #eaf0f5; color: #293f53; font-weight: 650; }
+.option-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tag-search { display: flex; align-items: center; gap: 12rpx; padding: 0 16rpx; margin: 4rpx 0 8rpx; border-radius: 14rpx; background: #f5f5f7; }
+.tag-input { flex: 1; min-width: 0; min-height: 40px; font-size: 27rpx; }
+.tag-options { max-height: 45vh; overflow: hidden; border-radius: 18rpx; background: #f5f5f7; }
+.sb-button.tag-option { width: 100%; min-height: 46px; border: 0; border-radius: 0; }
+.tag-option .option-text { display: block; white-space: normal; word-break: break-word; overflow-wrap: anywhere; line-height: 1.35; }
+.sb-button.tag-option + .sb-button.tag-option { border-top: 1rpx solid #e8e8ec; }
+.tag-message { justify-content: flex-start; padding: 0 8rpx; }

@@ -1,0 +1,20 @@
+<view class="subscreen subgroup">
+  <button wx:if="{{!authenticated}}" size="mini" class="sb-button api-primary" bindtap="login" hover-class="pressed">去登录</button>
+  <view wx:elif="{{error}}" class="api-message">{{error}}<button size="mini" class="sb-button api-inline" bindtap="refresh" hover-class="pressed">重新加载</button></view>
+  <text wx:elif="{{loading}}" class="api-message">加载中</text>
+<block wx:else>
+  <view wx:if="{{due.length}}">
+    <text class="group-caption">已到期</text>
+    <view class="sheet manage-panel">
+      <record-row wx:for="{{due}}" wx:key="id" class="reminder-item" item="{{item}}" bind:open="open" />
+    </view>
+  </view>
+  <view wx:if="{{upcoming.length}}">
+    <text class="group-caption">即将到期</text>
+    <view class="sheet manage-panel">
+      <record-row wx:for="{{upcoming}}" wx:key="id" class="reminder-item" item="{{item}}" bind:open="open" />
+    </view>
+  </view>
+  <view wx:if="{{!due.length && !upcoming.length}}" class="empty">暂无提醒</view>
+</block>
+</view>

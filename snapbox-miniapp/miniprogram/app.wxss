@@ -1,0 +1,25 @@
+page {
+  min-height: 100%; color: #171719; background: #f4f4f6;
+  font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif;
+  font-size: 28rpx; line-height: 1.45;
+}
+view, text, image, input, textarea, button, picker { box-sizing: border-box; }
+image { display: block; }
+.pressed { opacity: .65; }
+/* 属性选择器只放在页面全局样式，隔离组件用类名表达同一禁用态。 */
+.sb-button.sb-button[disabled] { opacity: .44; background: transparent; color: inherit; }
+.screen { padding: 8rpx 28rpx 28rpx; }
+.sheet { background: #fff; border-radius: 28rpx; }
+.section-line { min-height: 72rpx; display: flex; align-items: center; justify-content: space-between; }
+.section-caption { font-size: 29rpx; font-weight: 650; display: flex; align-items: center; gap: 14rpx; }
+.section-total { font-size: 23rpx; font-weight: 500; }
+.empty { padding: 28rpx 10rpx; text-align: center; color: #68686e; font-size: 26rpx; }
+.muted { color: #68686e; }
+.control { padding: 0 22rpx; min-height: 90rpx; background: #fff; border-radius: 24rpx; font-size: 28rpx; }
+.danger { color: #963b36; }
+.field-label { font-size: 25rpx; color: #5d5d62; margin-bottom: 8rpx; display: block; }
+.subscreen { padding: 20rpx 28rpx 34rpx; }
+.subgroup { display: flex; flex-direction: column; gap: 16rpx; }
+.subrow { display: flex; align-items: center; min-height: 98rpx; justify-content: space-between; gap: 16rpx; padding: 0 22rpx; }
+.subrow + .subrow { border-top: 1rpx solid #ededf0; }
+.ellipsis-text { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; min-width: 0; }

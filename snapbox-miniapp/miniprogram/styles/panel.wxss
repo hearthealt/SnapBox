@@ -1,0 +1,10 @@
+.panel-body {
+  box-sizing: border-box;
+  padding: 10rpx 28rpx 20rpx;
+  padding-bottom: calc(20rpx + env(safe-area-inset-bottom));
+  background: #fff;
+  color: #171719;
+}
+.panel-heading { display: flex; align-items: center; justify-content: space-between; gap: 12rpx; }
+.panel-title { font-size: 33rpx; font-weight: 680; line-height: 1.25; }
+.sb-button.panel-close { flex: none; width: 44px; height: 44px; margin-right: -12rpx; border-radius: 50%; }

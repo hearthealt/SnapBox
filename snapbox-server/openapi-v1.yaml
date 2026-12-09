@@ -1,0 +1,828 @@
+openapi: 3.0.3
+info:
+  title: SnapBox API
+  version: '1.0.0'
+  description: >-
+    第一版已实现接口。除健康检查与微信登录外需要 Bearer 登录令牌。
+    业务 JSON 使用 code/message/data/requestId；成功的健康检查、二进制文件和导出是例外。
+    ID 为十进制字符串，时刻为 ISO 8601，客户端不要伪造身份、文件路径或微信订阅收件人。
+servers:
+  - url: http://127.0.0.1:8080
+    description: 本机开发；部署时改用实际 HTTPS API 源站
+security:
+  - bearerAuth: []
+tags:
+  - name: 运行状态
+  - name: 登录与资料
+  - name: 收纳
+  - name: 标签
+  - name: 附件
+  - name: 提醒
+  - name: 回收站
+  - name: 导出
+paths:
+  /healthz:
+    get:
+      tags: [运行状态]
+      operationId: probeHealth
+      summary: 检查数据库与核心表读取权限，不调用微信
+      security: []
+      responses:
+        '200':
+          description: 数据库探针通过
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status]
+                properties:
+                  status: {type: string, enum: [UP]}
+        '503': {$ref: '#/components/responses/ApiFailure'}
+  /api/v1/auth/wechat:
+    post:
+      tags: [登录与资料]
+      operationId: loginWithWechat
+      summary: 使用 wx.login 的单次 code 登录
+      description: 返回本应用的 Bearer 令牌和基础资料，不返回 OpenID 或微信服务端凭据。
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [code]
+              additionalProperties: false
+              properties:
+                code: {type: string, pattern: '^[A-Za-z0-9_-]{1,128}$'}
+      responses:
+        '200': {$ref: '#/components/responses/Login'}
+        '400': {$ref: '#/components/responses/ApiFailure'}
+        '429': {$ref: '#/components/responses/ApiFailure'}
+        default: {$ref: '#/components/responses/ApiFailure'}
+  /api/v1/auth/logout:
+    post:
+      tags: [登录与资料]
+      operationId: logout
+      summary: 撤销当前会话，不影响其他设备
+      responses:
+        '200': {$ref: '#/components/responses/Logout'}
+        default: {$ref: '#/components/responses/ApiFailure'}
+  /api/v1/user/profile:
+    get:
+      tags: [登录与资料]
+      operationId: getMyProfile
+      summary: 获取本人资料，可用于恢复登录
+      responses:
+        '200': {$ref: '#/components/responses/Profile'}
+        default: {$ref: '#/components/responses/ApiFailure'}
+    post:
+      tags: [登录与资料]
+      operationId: updateMyProfile
+      summary: 修改昵称或上传头像
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [nickname]
+              additionalProperties: false
+              properties:
+                nickname: {$ref: '#/components/schemas/Nickname'}
+          multipart/form-data:
+            schema:
+              type: object
+              required: [avatar]
+              properties:
+                avatar: {type: string, format: binary, description: 'JPG 或 PNG，最多 2 MiB，服务端转为 160×160 JPEG'}
+                nickname: {$ref: '#/components/schemas/Nickname'}
+      responses:
+        '200': {$ref: '#/components/responses/Profile'}
+        '413': {$ref: '#/components/responses/ApiFailure'}
+        '422': {$ref: '#/components/responses/ApiFailure'}
+        default: {$ref: '#/components/responses/ApiFailure'}
+  /api/v1/user/profile/avatar:
+    get:
+      tags: [登录与资料]
+      operationId: getMyAvatar
+      summary: 凭本人 Bearer 下载 JPEG 头像
+      responses:
+        '200':
+          description: 私有 JPEG 文件
+          content:
+            image/jpeg:
+              schema: {type: string, format: binary}
+        '404': {$ref: '#/components/responses/ApiFailure'}
+        default: {$ref: '#/components/responses/ApiFailure'}
+  /api/v1/records:
+    get:
+      tags: [收纳]
+      operationId: listRecords
+      summary: 分页查询收纳摘要
+      description: 默认查待处理和已完成；status=2 查归档。按 createdAt DESC、id DESC 排序。
+      parameters:
+        - {$ref: '#/components/parameters/Limit'}
+        - {$ref: '#/components/parameters/Cursor'}
+        - {$ref: '#/components/parameters/Keyword'}
+        - {$ref: '#/components/parameters/ContentType'}
+        - {$ref: '#/components/parameters/Status'}
+        - {$ref: '#/components/parameters/Favorite'}
+        - {$ref: '#/components/parameters/TagId'}
+        - {$ref: '#/components/parameters/StartAt'}
+        - {$ref: '#/components/parameters/EndAt'}
+      responses:
+        '200': {$ref: '#/components/responses/Records'}
+        default: {$ref: '#/components/responses/ApiFailure'}
+    post:
+      tags: [收纳]
+      operationId: createRecord
+      summary: 幂等创建文字或媒体收纳
+      description: 先上传媒体再提交 attachmentIds。响应丢失时用同一 UUID 与相同参数重试；不能复用编号保存另一条内容。
+      parameters:
+        - {$ref: '#/components/parameters/IdempotencyKey'}
+      requestBody: {$ref: '#/components/requestBodies/RecordSave'}
+      responses:
+        '201':
+          description: 创建成功
+          headers:
+            Location: {schema: {type: string}, description: 记录详情的相对 API 路径}
+          content: &createdContent
+            application/json:
+              schema:
+                allOf:
+                  - {$ref: '#/components/schemas/Success'}
+                  - {properties: {data: {$ref: '#/components/schemas/CreatedRecord'}}}
+        '200':
+          description: 同一提交重放，返回原记录，不创建新记录
+          content: *createdContent
+        '409': {$ref: '#/components/responses/ApiFailure'}
+        '422': {$ref: '#/components/responses/ApiFailure'}
+        default: {$ref: '#/components/responses/ApiFailure'}
+  /api/v1/search:
+    get:
+      tags: [收纳]
+      operationId: searchRecords
+      summary: 按关键词和筛选条件查找本人记录
+      parameters:
+        - name: keyword
+          in: query
+          required: true
+          description: 在标题、正文、备注或标签名中匹配子串
+          schema: {type: string, minLength: 1, maxLength: 100}
+        - {$ref: '#/components/parameters/Limit'}
+        - {$ref: '#/components/parameters/Cursor'}
+        - {$ref: '#/components/parameters/ContentType'}
+        - {$ref: '#/components/parameters/Status'}
+        - {$ref: '#/components/parameters/Favorite'}
+        - {$ref: '#/components/parameters/TagId'}
+        - {$ref: '#/components/parameters/StartAt'}
+        - {$ref: '#/components/parameters/EndAt'}
+      responses:
+        '200': {$ref: '#/components/responses/Records'}
+        default: {$ref: '#/components/responses/ApiFailure'}
+  /api/v1/records/{id}:
+    parameters: &idParams
+      - {$ref: '#/components/parameters/Id'}
+    get:
+      tags: [收纳]
+      operationId: getRecord
+      summary: 获取本人记录详情与附件清单
+      description: 归档仍可读取；回收、不可见及非本人返回 404。
+      responses:
+        '200': {$ref: '#/components/responses/Detail'}
+        '404': {$ref: '#/components/responses/ApiFailure'}
+        default: {$ref: '#/components/responses/ApiFailure'}
+    put:
+      tags: [收纳]
+      operationId: editRecord
+      summary: 更新收纳内容
+      description: attachmentIds、tagIds 省略时保留旧值，显式空数组会清空。创建来源不可修改。
+      parameters: &versionParams
+        - {$ref: '#/components/parameters/RecordVersion'}
+      requestBody: {$ref: '#/components/requestBodies/RecordSave'}
+      responses: &detailWriteResponses
+        '200': {$ref: '#/components/responses/Detail'}
+        '404': {$ref: '#/components/responses/ApiFailure'}
+        '409': {$ref: '#/components/responses/ApiFailure'}
+        default: {$ref: '#/components/responses/ApiFailure'}
+    delete:
+      tags: [回收站]
+      operationId: trashRecord
+      summary: 移入回收站并取消提醒，保留原处理状态
+      parameters: *versionParams
+      responses:
+        '200': {$ref: '#/components/responses/Trashed'}
+        '409': {$ref: '#/components/responses/ApiFailure'}
+        default: {$ref: '#/components/responses/ApiFailure'}
+  /api/v1/records/{id}/status:
+    parameters: *idParams
+    put:
+      tags: [收纳]
+      operationId: updateRecordStatus
+      summary: 更新处理状态；完成或归档会清除提醒
+      description: 已归档记录须先恢复待处理，再标为完成。
+      parameters: *versionParams
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [status]
+              additionalProperties: false
+              properties:
+                status: {$ref: '#/components/schemas/RecordStatus'}
+      responses: *detailWriteResponses
+  /api/v1/records/{id}/favorite:
+    parameters: *idParams
+    put:
+      tags: [收纳]
+      operationId: updateRecordFavorite
+      summary: 收藏或取消收藏
+      parameters: *versionParams
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [favorite]
+              additionalProperties: false
+              properties:
+                favorite: {type: boolean}
+      responses: *detailWriteResponses
+  /api/v1/records/{id}/reminder:
+    parameters: *idParams
+    put:
+      tags: [提醒]
+      operationId: saveReminder
+      summary: 设置或改期当前记录的提醒
+      description: 只允许待处理记录。拒绝授权、模板不匹配或关闭微信通道时，仍保存站内提醒。
+      parameters: *versionParams
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [remindAt]
+              additionalProperties: false
+              properties:
+                remindAt: {type: string, format: date-time, description: 未来五年内的提醒时刻}
+                wechatTemplateId: {type: string, description: 仅在对详情返回的模板授权成功后提交}
+      responses: *detailWriteResponses
+    delete:
+      tags: [提醒]
+      operationId: removeReminder
+      summary: 移除站内提醒及尚未发起的微信投递
+      parameters: *versionParams
+      responses: *detailWriteResponses
+  /api/v1/reminders:
+    get:
+      tags: [提醒]
+      operationId: listReminders
+      summary: 查询本人待处理记录的提醒
+      description: 最多 100 条，按 remindAt、id 递增；前端按当前时间分组。
+      responses:
+        '200':
+          description: 提醒记录摘要数组
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - {$ref: '#/components/schemas/Success'}
+                  - properties:
+                      data: {type: array, items: {$ref: '#/components/schemas/RecordSummary'}}
+        default: {$ref: '#/components/responses/ApiFailure'}
+  /api/v1/records/{id}/attachments:
+    parameters: *idParams
+    get:
+      tags: [附件]
+      operationId: listRecordAttachments
+      summary: 查询本人记录的已绑定附件清单
+      responses:
+        '200':
+          description: 附件清单，无磁盘路径
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - {$ref: '#/components/schemas/Success'}
+                  - properties:
+                      data:
+                        type: object
+                        required: [items]
+                        properties:
+                          items: {type: array, items: {$ref: '#/components/schemas/Attachment'}}
+        default: {$ref: '#/components/responses/ApiFailure'}
+  /api/v1/attachments/upload:
+    post:
+      tags: [附件]
+      operationId: uploadAttachment
+      summary: 上传并暂存图片或语音
+      description: 同一文件重试复用 uploadKey。暂存最长 24 小时；成功绑定后无暂存到期时间。
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [file, uploadKey]
+              properties:
+                file: {type: string, format: binary, description: 'JPG 或 PNG 上限 10 MiB；MP3 上限 2 MiB，服务端检查实际文件格式'}
+                uploadKey: {type: string, format: uuid, description: 本次文件上传的 UUID}
+                kind: {type: string, enum: [image, voice], default: image}
+                durationMs: {type: integer, minimum: 300, maximum: 60000, description: 语音必填；图片不传}
+      responses:
+        '200':
+          description: 上传就绪或同文件重放
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - {$ref: '#/components/schemas/Success'}
+                  - properties:
+                      data:
+                        type: object
+                        required: [id, status, expiresAt]
+                        properties:
+                          id: {$ref: '#/components/schemas/Id'}
+                          status: {type: string, enum: [STAGED, BOUND]}
+                          expiresAt: {type: string, format: date-time, nullable: true}
+        '409': {$ref: '#/components/responses/ApiFailure'}
+        '413': {$ref: '#/components/responses/ApiFailure'}
+        '422': {$ref: '#/components/responses/ApiFailure'}
+        default: {$ref: '#/components/responses/ApiFailure'}
+  /api/v1/attachments/{id}/content:
+    parameters: *idParams
+    get:
+      tags: [附件]
+      operationId: downloadAttachment
+      summary: 下载本人可见记录的附件原件或图片缩略图
+      parameters:
+        - name: variant
+          in: query
+          schema: {type: string, enum: [original, thumb], default: original}
+      responses:
+        '200':
+          description: 按实际媒体类型返回二进制；thumb 只对图片有效
+          content:
+            image/jpeg: {schema: {type: string, format: binary}}
+            image/png: {schema: {type: string, format: binary}}
+            audio/mpeg: {schema: {type: string, format: binary}}
+        '404': {$ref: '#/components/responses/ApiFailure'}
+        default: {$ref: '#/components/responses/ApiFailure'}
+  /api/v1/attachments/{id}:
+    parameters: *idParams
+    delete:
+      tags: [附件]
+      operationId: cancelAttachment
+      summary: 取消本人未绑定的附件，不能删除已绑定附件
+      responses:
+        '200': {$ref: '#/components/responses/Accepted'}
+        default: {$ref: '#/components/responses/ApiFailure'}
+  /api/v1/tags:
+    get:
+      tags: [标签]
+      operationId: listTags
+      summary: 查询本人标签
+      responses:
+        '200':
+          description: 标签数组
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - {$ref: '#/components/schemas/Success'}
+                  - properties:
+                      data: {type: array, items: {$ref: '#/components/schemas/Tag'}}
+        default: {$ref: '#/components/responses/ApiFailure'}
+    post:
+      tags: [标签]
+      operationId: createTag
+      summary: 新建本人标签
+      requestBody: {$ref: '#/components/requestBodies/TagName'}
+      responses: &tagWriteResponses
+        '200': {$ref: '#/components/responses/Tag'}
+        '409': {$ref: '#/components/responses/ApiFailure'}
+        default: {$ref: '#/components/responses/ApiFailure'}
+  /api/v1/tags/{id}:
+    parameters: *idParams
+    put:
+      tags: [标签]
+      operationId: renameTag
+      summary: 重命名本人标签
+      requestBody: {$ref: '#/components/requestBodies/TagName'}
+      responses: *tagWriteResponses
+    delete:
+      tags: [标签]
+      operationId: deleteTag
+      summary: 删除标签及关联，不删除记录
+      responses:
+        '200':
+          description: 标签已删除
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - {$ref: '#/components/schemas/Success'}
+                  - properties:
+                      data: {type: object, required: [deleted], properties: {deleted: {type: boolean, enum: [true]}}}
+        default: {$ref: '#/components/responses/ApiFailure'}
+  /api/v1/trash/records:
+    get:
+      tags: [回收站]
+      operationId: listTrashRecords
+      summary: 分页查询本人尚未到期的回收记录
+      parameters:
+        - {$ref: '#/components/parameters/Limit'}
+        - {$ref: '#/components/parameters/Cursor'}
+      responses:
+        '200':
+          description: 回收站分页，以 deletedAt、id 递减
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - {$ref: '#/components/schemas/Success'}
+                  - properties:
+                      data:
+                        type: object
+                        required: [items, nextCursor]
+                        properties:
+                          items: {type: array, items: {$ref: '#/components/schemas/TrashItem'}}
+                          nextCursor: {type: string, nullable: true}
+        default: {$ref: '#/components/responses/ApiFailure'}
+  /api/v1/records/{id}/restore:
+    parameters: *idParams
+    put:
+      tags: [回收站]
+      operationId: restoreRecord
+      summary: 恢复未到期的回收记录，不恢复旧提醒
+      parameters: *versionParams
+      responses: *detailWriteResponses
+  /api/v1/records/{id}/permanent:
+    parameters: *idParams
+    delete:
+      tags: [回收站]
+      operationId: permanentlyDeleteRecord
+      summary: 永久删除本人回收站中的记录，文件后台清理
+      parameters: *versionParams
+      responses:
+        '202': {$ref: '#/components/responses/Accepted'}
+        '409': {$ref: '#/components/responses/ApiFailure'}
+        default: {$ref: '#/components/responses/ApiFailure'}
+  /api/v1/export:
+    get:
+      tags: [导出]
+      operationId: exportMyRecords
+      summary: 导出本人可见记录与标签的 JSON 文件
+      description: 包含归档但不含回收站；不下载媒体原件，仅附清单。超过 500 条不截断，返回错误。
+      responses:
+        '200':
+          description: 原始 JSON 导出，不包业务响应信封
+          headers:
+            Content-Disposition: {schema: {type: string, example: 'attachment; filename=snapbox-export.json'}}
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Export'}
+        '422': {$ref: '#/components/responses/ApiFailure'}
+        default: {$ref: '#/components/responses/ApiFailure'}
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      description: 登录接口签发的应用令牌，不是 JWT 或微信 access_token
+  parameters:
+    Id:
+      name: id
+      in: path
+      required: true
+      schema: {$ref: '#/components/schemas/Id'}
+    RecordVersion:
+      name: X-Record-Version
+      in: header
+      required: true
+      description: 读取详情或回收站得到的版本；冲突时重新加载，不能盲目覆盖。
+      schema: {type: integer, minimum: 1, maximum: 2147483647}
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: true
+      schema: {type: string, format: uuid, description: 标准小写 UUID；创建回执有效期 24 小时}
+    Limit:
+      name: limit
+      in: query
+      schema: {type: integer, minimum: 1, maximum: 50, default: 20}
+    Cursor:
+      name: cursor
+      in: query
+      description: 使用上页 nextCursor 原值；绑定账号、查询条件，20 分钟有效，变更筛选后从第一页开始。
+      schema: {type: string}
+    Keyword:
+      name: keyword
+      in: query
+      schema: {type: string, minLength: 1, maxLength: 100}
+    ContentType:
+      name: contentType
+      in: query
+      schema: {$ref: '#/components/schemas/ContentType'}
+    Status:
+      name: status
+      in: query
+      schema: {$ref: '#/components/schemas/RecordStatus'}
+    Favorite:
+      name: favorite
+      in: query
+      schema: {type: boolean}
+    TagId:
+      name: tagId
+      in: query
+      schema: {$ref: '#/components/schemas/Id'}
+    StartAt:
+      name: startAt
+      in: query
+      description: 创建时刻下界，包含该时刻
+      schema: {type: string, format: date-time}
+    EndAt:
+      name: endAt
+      in: query
+      description: 创建时刻上界，不包含该时刻
+      schema: {type: string, format: date-time}
+  requestBodies:
+    RecordSave:
+      required: true
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/RecordSave'}
+          example: {content: '明天整理资料', note: '带上备忘', sourceType: 0}
+    TagName:
+      required: true
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [name]
+            additionalProperties: false
+            properties:
+              name: {type: string, minLength: 1, maxLength: 32, example: 生活}
+  responses:
+    ApiFailure:
+      description: 接口失败；按 HTTP 状态、业务 code 和 requestId 排查，data 为空。
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/Error'}
+    Login:
+      description: 登录成功
+      content:
+        application/json:
+          schema:
+            allOf:
+              - {$ref: '#/components/schemas/Success'}
+              - properties:
+                  data:
+                    type: object
+                    required: [token, tokenType, expiresAt, user]
+                    properties:
+                      token: {type: string, description: 需私密保存的应用令牌}
+                      tokenType: {type: string, enum: [Bearer]}
+                      expiresAt: {type: string, format: date-time}
+                      user: {$ref: '#/components/schemas/Profile'}
+    Logout:
+      description: 当前会话已撤销
+      content:
+        application/json:
+          schema:
+            allOf:
+              - {$ref: '#/components/schemas/Success'}
+              - properties:
+                  data: {type: object, required: [loggedOut], properties: {loggedOut: {type: boolean, enum: [true]}}}
+    Profile:
+      description: 本人资料
+      content:
+        application/json:
+          schema:
+            allOf:
+              - {$ref: '#/components/schemas/Success'}
+              - {properties: {data: {$ref: '#/components/schemas/Profile'}}}
+    Records:
+      description: 收纳分页摘要，无完整正文
+      content:
+        application/json:
+          schema:
+            allOf:
+              - {$ref: '#/components/schemas/Success'}
+              - properties:
+                  data:
+                    type: object
+                    required: [items, nextCursor]
+                    properties:
+                      items: {type: array, items: {$ref: '#/components/schemas/RecordSummary'}}
+                      nextCursor: {type: string, nullable: true, description: null 表示没有下一页}
+    Detail:
+      description: 当前记录详情（含操作后的新版本）
+      content:
+        application/json:
+          schema:
+            allOf:
+              - {$ref: '#/components/schemas/Success'}
+              - {properties: {data: {$ref: '#/components/schemas/RecordDetail'}}}
+    Tag:
+      description: 新建或重命名后的标签
+      content:
+        application/json:
+          schema:
+            allOf:
+              - {$ref: '#/components/schemas/Success'}
+              - {properties: {data: {$ref: '#/components/schemas/Tag'}}}
+    Trashed:
+      description: 移入回收站后的记录版本及保留期限
+      content:
+        application/json:
+          schema:
+            allOf:
+              - {$ref: '#/components/schemas/Success'}
+              - {properties: {data: {$ref: '#/components/schemas/TrashItem'}}}
+    Accepted:
+      description: 已接受；相关私有文件由后台清理
+      content:
+        application/json:
+          schema:
+            allOf:
+              - {$ref: '#/components/schemas/Success'}
+              - properties:
+                  data: {type: object, required: [accepted], properties: {accepted: {type: boolean, enum: [true]}}}
+  schemas:
+    Id:
+      type: string
+      pattern: '^[1-9][0-9]{0,18}$'
+      description: 正整数十进制字符串，不能超过有符号 BIGINT；不要在 JavaScript 中转换成 number。
+      example: '42'
+    Nickname:
+      type: string
+      minLength: 1
+      maxLength: 32
+    ContentType:
+      type: integer
+      enum: [0, 1, 2, 3, 4, 5, 6, 7]
+      description: 0 文本；1 链接；2 电话；3 地址；4 日期事项；5 金额；6 图片；7 其他（含纯语音）
+    RecordStatus:
+      type: integer
+      enum: [0, 1, 2]
+      description: 0 待处理；1 已完成；2 已归档。回收不单独占业务状态。
+    Success:
+      type: object
+      required: [code, message, data, requestId]
+      properties:
+        code: {type: integer, enum: [0]}
+        message: {type: string, example: success}
+        requestId: {type: string, example: req_00000000-0000-4000-8000-000000000000}
+    Error:
+      type: object
+      required: [code, message, data, requestId]
+      properties:
+        code: {type: integer, example: 40400}
+        message: {type: string, example: 记录不存在}
+        data: {type: object, nullable: true, enum: [null]}
+        requestId: {type: string, nullable: true, description: /healthz 错误可能没有业务请求编号}
+    Profile:
+      type: object
+      required: [id, nickname, zoneId]
+      properties:
+        id: {$ref: '#/components/schemas/Id'}
+        nickname: {type: string}
+        zoneId: {type: string, example: Asia/Shanghai}
+        avatarPath: {type: string, example: /api/v1/user/profile/avatar, description: 未设置时省略}
+    Recognition:
+      type: object
+      nullable: true
+      additionalProperties: false
+      properties:
+        url: {type: string, maxLength: 500}
+        phone: {type: string, maxLength: 500}
+        date: {type: string, maxLength: 500}
+        amount: {type: string, maxLength: 500}
+        address: {type: string, maxLength: 500}
+    RecordSave:
+      type: object
+      additionalProperties: false
+      description: 正文非空或至少有一个附件。空标题由服务端生成；识别不创建定时提醒。
+      properties:
+        title: {type: string, maxLength: 100}
+        content: {type: string, maxLength: 10000}
+        note: {type: string, maxLength: 2000}
+        sourceType: {type: integer, enum: [0, 1, 2], default: 0, description: 创建来源（手输、粘贴、媒体）}
+        zoneId: {type: string, maxLength: 64, example: Asia/Shanghai}
+        contentType: {$ref: '#/components/schemas/ContentType'}
+        tagIds: {type: array, uniqueItems: true, maxItems: 12, items: {$ref: '#/components/schemas/Id'}}
+        attachmentIds: {type: array, uniqueItems: true, maxItems: 10, items: {$ref: '#/components/schemas/Id'}}
+        recognitionOverride: {$ref: '#/components/schemas/Recognition'}
+    CreatedRecord:
+      type: object
+      required: [id, title, contentType, status, version, createdAt]
+      properties:
+        id: {$ref: '#/components/schemas/Id'}
+        title: {type: string}
+        contentType: {$ref: '#/components/schemas/ContentType'}
+        status: {$ref: '#/components/schemas/RecordStatus'}
+        version: {type: integer, minimum: 1}
+        createdAt: {type: string, format: date-time}
+    RecordSummaryFields:
+      allOf:
+        - {$ref: '#/components/schemas/CreatedRecord'}
+        - type: object
+          required: [favorite, excerpt, attachmentCount, remindAt]
+          properties:
+            favorite: {type: boolean}
+            excerpt: {type: string, maxLength: 120}
+            attachmentCount: {type: integer, minimum: 0}
+            remindAt: {type: string, format: date-time, nullable: true}
+    RecordSummary:
+      allOf:
+        - {$ref: '#/components/schemas/RecordSummaryFields'}
+        - type: object
+          required: [coverPath]
+          properties:
+            coverPath: {type: string, nullable: true, description: 带 Bearer 访问的相对缩略图 API 路径}
+    RecordDetail:
+      allOf:
+        - {$ref: '#/components/schemas/RecordSummaryFields'}
+        - type: object
+          required: [content, note, zoneId, recognizedData, recognitionOverride, tagIds, attachmentIds, updatedAt, attachments, wechatReminderTemplateId, wechatReminderStatus]
+          properties:
+            content: {type: string}
+            note: {type: string}
+            zoneId: {type: string, example: Asia/Shanghai}
+            recognizedData: {$ref: '#/components/schemas/Recognition'}
+            recognitionOverride: {$ref: '#/components/schemas/Recognition'}
+            tagIds: {type: array, items: {$ref: '#/components/schemas/Id'}}
+            attachmentIds: {type: array, items: {$ref: '#/components/schemas/Id'}}
+            updatedAt: {type: string, format: date-time}
+            attachments: {type: array, items: {$ref: '#/components/schemas/Attachment'}}
+            wechatReminderTemplateId: {type: string, nullable: true, description: 当前账号可使用的微信模板，未启用时为空}
+            wechatReminderStatus:
+              type: string
+              nullable: true
+              enum: [PENDING, SENDING, SENT, FAILED, UNKNOWN, EXPIRED, null]
+              description: SENT 表示微信接口已受理，不表示已读；空表示无微信投递。
+    Attachment:
+      type: object
+      required: [id, kind, mimeType, sizeBytes, width, height, durationMs, path, thumbnailPath]
+      properties:
+        id: {$ref: '#/components/schemas/Id'}
+        kind: {type: string, enum: [image, voice]}
+        mimeType: {type: string, example: image/jpeg}
+        sizeBytes: {type: integer, format: int64, minimum: 0}
+        width: {type: integer, minimum: 0, description: 语音为 0}
+        height: {type: integer, minimum: 0, description: 语音为 0}
+        durationMs: {type: integer, minimum: 0, description: 图片为 0}
+        path: {type: string, example: /api/v1/attachments/42/content}
+        thumbnailPath: {type: string, nullable: true, example: '/api/v1/attachments/42/content?variant=thumb'}
+    Tag:
+      type: object
+      required: [id, name]
+      properties:
+        id: {$ref: '#/components/schemas/Id'}
+        name: {type: string, maxLength: 32}
+    TrashItem:
+      type: object
+      required: [id, title, version, deletedAt, purgeAfter]
+      properties:
+        id: {$ref: '#/components/schemas/Id'}
+        title: {type: string}
+        version: {type: integer, minimum: 1}
+        deletedAt: {type: string, format: date-time}
+        purgeAfter: {type: string, format: date-time}
+    Export:
+      type: object
+      required: [version, exportedAt, tags, records]
+      properties:
+        version: {type: integer, enum: [1]}
+        exportedAt: {type: string, format: date-time}
+        tags: {type: array, items: {$ref: '#/components/schemas/Tag'}}
+        records: {type: array, maxItems: 500, items: {$ref: '#/components/schemas/ExportRecord'}}
+    ExportRecord:
+      type: object
+      required: [id, title, content, note, createdAt, remindAt, contentType, favorite, status, tagIds, attachments]
+      properties:
+        id: {$ref: '#/components/schemas/Id'}
+        title: {type: string}
+        content: {type: string}
+        note: {type: string}
+        createdAt: {type: string, format: date-time}
+        remindAt: {type: string, format: date-time, nullable: true}
+        contentType: {$ref: '#/components/schemas/ContentType'}
+        favorite: {type: boolean}
+        status: {$ref: '#/components/schemas/RecordStatus'}
+        tagIds: {type: array, items: {$ref: '#/components/schemas/Id'}}
+        attachments:
+          type: array
+          items:
+            type: object
+            required: [id, kind, mimeType]
+            properties:
+              id: {$ref: '#/components/schemas/Id'}
+              kind: {type: string, enum: [image, voice]}
+              mimeType: {type: string}

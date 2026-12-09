@@ -1,0 +1,8 @@
+<view class="voice-clip">
+  <button size="mini" class="sb-button voice-play" hover-class="pressed" bindtap="toggle" aria-label="{{playing ? '停止播放语音' : '播放语音'}} {{time}}">
+    <sb-icon name="{{playing ? 'stop' : 'play'}}" size="29" /><text>{{time}}</text>
+  </button>
+  <button wx:if="{{removable}}" size="mini" class="sb-button voice-remove" hover-class="pressed" bindtap="remove" aria-label="移除语音">
+    <sb-icon name="close" size="26" />
+  </button>
+</view>

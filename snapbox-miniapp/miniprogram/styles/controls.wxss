@@ -1,0 +1,25 @@
+/* size="mini" 不使用 v2 的固定宽度，各按钮按用途设置尺寸。 */
+.sb-button.sb-button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  width: auto;
+  min-width: 0;
+  max-width: 100%;
+  height: auto;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: inherit;
+  font-size: inherit;
+  font-weight: inherit;
+  line-height: 1.25;
+  text-align: center;
+}
+.sb-button.sb-button::after { border: 0; }
+.sb-button.sb-button.is-disabled { opacity: .44; background: transparent; color: inherit; }
+.sb-button.pressed { opacity: .65; }
+.sb-button:focus-visible { outline: 2rpx solid #757578; outline-offset: -2rpx; }

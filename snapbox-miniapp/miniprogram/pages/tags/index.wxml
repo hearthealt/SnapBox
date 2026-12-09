@@ -1,0 +1,28 @@
+<view class="subscreen subgroup">
+  <button wx:if="{{!authenticated}}" size="mini" class="sb-button api-primary" bindtap="login" hover-class="pressed">去登录</button>
+  <view wx:elif="{{error}}" class="api-message">{{error}}<button size="mini" class="sb-button api-inline" bindtap="refresh" hover-class="pressed">重新加载</button></view>
+  <text wx:elif="{{loading}}" class="api-message">加载中</text>
+<block wx:else>
+  <view class="sheet manage-panel">
+    <view wx:if="{{editing}}" class="manage-row manage-form">
+      <input class="manage-input" value="{{name}}" aria-label="标签名" placeholder="标签名" maxlength="100" focus="{{true}}" confirm-type="done" bindinput="changeName" bindconfirm="save" />
+      <view class="manage-actions">
+        <button class="manage-action" size="mini" hover-class="pressed" bindtap="cancel">取消</button>
+        <button class="manage-action manage-save" size="mini" hover-class="pressed" disabled="{{!name}}" bindtap="save">保存</button>
+      </view>
+    </view>
+    <button wx:else class="manage-row" size="mini" bindtap="create" hover-class="pressed">
+      <sb-icon name="plus" size="38" />
+      <text class="manage-label">新建标签</text>
+    </button>
+  </view>
+  <view wx:if="{{tags.length}}" class="sheet manage-panel">
+    <button wx:for="{{tags}}" wx:key="id" class="manage-row" size="mini" data-id="{{item.id}}" bindtap="open" hover-class="pressed">
+      <sb-icon name="tag" size="38" />
+      <text class="manage-label">{{item.name}}</text>
+      <sb-icon class="manage-chevron" name="ellipsis" size="34" />
+    </button>
+  </view>
+  <view wx:elif="{{!editing}}" class="empty">暂无标签</view>
+</block>
+</view>

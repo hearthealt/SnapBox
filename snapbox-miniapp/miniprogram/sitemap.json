@@ -1,0 +1,4 @@
+{
+  "desc": "SnapBox 的内容不加入搜索索引",
+  "rules": [{"action":"disallow","page":"*"}]
+}

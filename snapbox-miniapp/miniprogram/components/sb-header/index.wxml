@@ -1,0 +1,12 @@
+<view class="header">
+  <view style="height:{{status}}px"></view>
+  <view class="toolbar" style="height:{{bar}}px; padding-right:{{tail}}px; padding-bottom:{{bottomPad}}px">
+    <button size="mini" wx:if="{{back}}" class="sb-button nav-action nav-back" aria-label="返回" hover-class="pressed" bindtap="leave">
+      <view class="nav-face"><sb-icon name="back" size="35" /></view>
+    </button>
+    <text wx:if="{{title}}" class="nav-title">{{title}}</text>
+    <button size="mini" wx:if="{{search}}" class="sb-button nav-action nav-search" aria-label="搜索" hover-class="pressed" bindtap="find">
+      <view class="nav-face"><sb-icon name="search" size="33" /></view>
+    </button>
+  </view>
+</view>

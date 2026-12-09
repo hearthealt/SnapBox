@@ -1,0 +1,29 @@
+<view class="subscreen account-screen">
+  <view wx:if="{{recovery === 'checking'}}" class="api-message">恢复登录中</view>
+  <form bindsubmit="confirm" wx:else>
+    <view class="sheet account-fields">
+      <view class="account-row avatar-row">
+        <button size="mini" class="sb-button choose-avatar" open-type="chooseAvatar" bindchooseavatar="chooseAvatar"
+          disabled="{{working}}" hover-class="pressed" aria-label="选择头像">
+          <view class="account-portrait" aria-hidden="true">
+            <image wx:if="{{selectedAvatar || avatar}}" class="account-photo" src="{{selectedAvatar || avatar}}" mode="aspectFill" />
+            <sb-icon wx:else name="tab-user" size="42" />
+          </view>
+          <text>{{selectedAvatar || avatar ? '更换头像' : '选择头像'}}</text>
+        </button>
+        <button wx:if="{{selectedAvatar}}" size="mini" class="sb-button api-inline" bindtap="undoAvatar" disabled="{{working}}" hover-class="pressed">撤销</button>
+      </view>
+      <view class="account-row name-row">
+        <text class="account-label">昵称</text>
+        <input name="nickname" type="nickname" value="{{nickname}}" maxlength="64" class="account-name"
+          placeholder="选填，可使用微信昵称" aria-label="昵称" disabled="{{working}}" />
+      </view>
+    </view>
+    <text wx:if="{{recovery === 'retry'}}" class="account-note" role="alert">暂时无法恢复登录</text>
+    <button wx:if="{{recovery === 'retry'}}" size="mini" class="sb-button api-inline" bindtap="retrySession" disabled="{{working}}" hover-class="pressed">恢复原登录</button>
+    <text wx:elif="{{!signedIn}}" class="account-note">头像和昵称选填，已保存的资料不用重选</text>
+    <text wx:if="{{error}}" class="account-error" role="alert">{{error}}</text>
+    <button size="mini" class="sb-button api-primary account-submit" form-type="submit"
+      disabled="{{working}}" loading="{{working}}" hover-class="pressed">{{signedIn ? '保存资料' : (recovery === 'retry' ? '重新登录' : '确认微信登录')}}</button>
+  </form>
+</view>

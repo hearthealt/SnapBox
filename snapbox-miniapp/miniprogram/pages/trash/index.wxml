@@ -1,0 +1,20 @@
+<view class="subscreen">
+  <button wx:if="{{!authenticated}}" size="mini" class="sb-button api-primary" bindtap="login" hover-class="pressed">去登录</button>
+  <view wx:elif="{{error}}" class="api-message">{{error}}<button size="mini" class="sb-button api-inline" bindtap="refresh" hover-class="pressed">重新加载</button></view>
+  <text wx:elif="{{loading}}" class="api-message">加载中</text>
+<block wx:else>
+  <view wx:if="{{items.length}}" class="sheet manage-panel">
+    <view wx:for="{{items}}" wx:key="id" class="manage-row trash-item">
+      <view class="item-body">
+        <text class="ellipsis-text title">{{item.title}}</text>
+        <text class="meta">{{item.description}}</text>
+      </view>
+      <view class="manage-actions">
+        <button class="manage-action" size="mini" aria-label="恢复：{{item.title}}" data-id="{{item.id}}" bindtap="restore" hover-class="pressed">恢复</button>
+        <button class="manage-action danger" size="mini" aria-label="删除：{{item.title}}" data-id="{{item.id}}" bindtap="purge" hover-class="pressed">删除</button>
+      </view>
+    </view>
+  </view>
+  <view wx:else class="empty">回收站为空</view>
+</block>
+</view>

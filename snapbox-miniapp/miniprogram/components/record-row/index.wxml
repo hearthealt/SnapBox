@@ -1,0 +1,21 @@
+<view class="row {{layout === 'gallery' ? 'gallery-row' : ((layout === 'catalog' || canMenu) ? 'catalog-row' : '')}}" role="button" aria-label="{{item.title}}" bindtap="open" hover-class="pressed">
+  <view class="row-cover cover-{{item.icon}}">
+    <image wx:if="{{(downloaded || item.cover) && !failed}}" class="cover" mode="aspectFill" src="{{downloaded || item.cover}}" lazy-load binderror="missing" />
+    <sb-icon wx:else name="{{item.icon}}" size="{{layout === 'gallery' ? 48 : 40}}" />
+  </view>
+  <view class="row-main">
+    <text class="title">{{item.title}}</text>
+    <text class="meta">{{item.meta}}</text>
+  </view>
+  <view wx:if="{{(layout !== 'compact' || canMenu) && (item.favorite || item.reminder || (layout === 'catalog' && item.statusLabel))}}" class="row-flags">
+    <text wx:if="{{layout === 'catalog' && item.statusLabel}}" class="row-status">{{item.statusLabel}}</text>
+    <view wx:if="{{item.favorite || item.reminder}}" class="row-indicators">
+      <sb-icon wx:if="{{item.favorite}}" name="star-on" size="26" />
+      <sb-icon wx:if="{{item.reminder}}" name="bell-warm" size="24" />
+    </view>
+  </view>
+  <button size="mini" wx:if="{{canComplete}}" class="sb-button mark" aria-label="标为已完成" catchtap="complete" hover-class="pressed"><view class="ring"></view></button>
+  <button size="mini" wx:elif="{{canMenu}}" class="sb-button row-menu" aria-label="{{'操作：' + item.title}}" catchtap="menu" hover-class="pressed"><sb-icon name="ellipsis" size="34" /></button>
+  <sb-icon wx:elif="{{layout === 'catalog'}}" class="row-arrow" name="chevron" size="24" />
+  <text wx:elif="{{item.labels.length}}" class="label">{{item.labels[0]}}</text>
+</view>

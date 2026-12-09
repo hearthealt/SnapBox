@@ -1,0 +1,7 @@
+<view class="subscreen subgroup">
+  <view class="sheet manage-panel">
+    <button class="manage-row" size="mini" bindtap="privacy" hover-class="pressed">
+      <text class="manage-label">数据与隐私</text><sb-icon class="manage-chevron" name="chevron" size="26" />
+    </button>
+  </view>
+</view>

@@ -1,0 +1,5 @@
+@import "../../styles/controls.wxss";
+
+.voice-clip { display: inline-flex; align-items: center; margin-top: 10rpx; border-radius: 16rpx; background: #f4f4f6; }
+.sb-button.voice-play { min-height: 44px; min-width: 44px; gap: 10rpx; padding: 0 16rpx; font-size: 26rpx; font-variant-numeric: tabular-nums; }
+.sb-button.voice-remove { min-height: 44px; min-width: 44px; }
