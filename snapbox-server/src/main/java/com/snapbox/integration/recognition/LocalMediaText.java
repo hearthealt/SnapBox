@@ -11,6 +11,9 @@ import java.util.List;
 import java.util.Set;
 import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
+import javax.sound.sampled.AudioFormat;
+import javax.sound.sampled.AudioSystem;
+import javax.sound.sampled.UnsupportedAudioFileException;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 
@@ -25,6 +28,7 @@ public class LocalMediaText {
     private final Path whisper;
     private final Path model;
     private final String language;
+    private final int whisperThreads;
     private final Path bundledLinuxLibraries;
 
     @org.springframework.beans.factory.annotation.Autowired
@@ -33,21 +37,22 @@ public class LocalMediaText {
                    @Value("${snapbox.media-recognition.ffmpeg-executable:}") String ffmpeg,
                    @Value("${snapbox.media-recognition.whisper-executable:}") String whisper,
                    @Value("${snapbox.media-recognition.whisper-model:}") String model,
-                   @Value("${snapbox.media-recognition.whisper-language:zh}") String language) {
+                   @Value("${snapbox.media-recognition.whisper-language:zh}") String language,
+                   @Value("${snapbox.media-recognition.whisper-threads:0}") int threads) {
         this(choose(ocr, bundled.executable("tesseract/tesseract", "recognition-runtime/windows-x64/tesseract/tesseract.exe")),
              choose(ffmpeg, bundled.executable("ffmpeg/ffmpeg", "")),
              choose(whisper, bundled.executable("whisper/whisper-cli", "")),
              choose(model, bundled.directory() == null ? "" : bundled.directory().resolve("models/ggml-base.bin").toString()),
-             language, bundled.linuxLibraries());
+             language, threads, bundled.linuxLibraries());
     }
 
     private static String choose(String configured, String fallback) { return configured.isBlank() ? fallback : configured; }
 
     LocalMediaText(String ocr, String ffmpeg, String whisper, String model, String language) {
-        this(ocr, ffmpeg, whisper, model, language, null);
+        this(ocr, ffmpeg, whisper, model, language, 0, null);
     }
 
-    private LocalMediaText(String ocr, String ffmpeg, String whisper, String model, String language, Path bundledLinuxLibraries) {
+    private LocalMediaText(String ocr, String ffmpeg, String whisper, String model, String language, int threads, Path bundledLinuxLibraries) {
         Path workingDirectory = Path.of("").toAbsolutePath();
         this.bundledLinuxLibraries = bundledLinuxLibraries;
         this.tesseract = configuredPath(ocr, workingDirectory);
@@ -56,6 +61,13 @@ public class LocalMediaText {
         this.model = configuredPath(model, workingDirectory);
         if (!LANGUAGES.contains(language)) throw new IllegalArgumentException("语音识别语言须为 zh、en 或 auto");
         this.language = language;
+        this.whisperThreads = voiceThreads(threads, Runtime.getRuntime().availableProcessors());
+    }
+
+    static int voiceThreads(int configured, int available) {
+        if (configured < 0 || configured > 8) throw new IllegalArgumentException("语音线程数须为 0（自动）或 1 到 8");
+        // 单核不超配。多核自动最多用四线程，给接口和数据库留出余量。
+        return configured > 0 ? Math.min(configured,available) : available >= 4 ? Math.min(4,available-1) : Math.min(2,available);
     }
 
     public boolean available(String kind) {
@@ -69,7 +81,9 @@ public class LocalMediaText {
     public String read(String kind, Path input) throws Exception {
         if (!available(kind)) throw new IOException("本机识别引擎未配置");
         if ("image".equals(kind)) {
-            var args = new ArrayList<>(List.of(tesseract.toString(), input.toString(), "stdout", "-l", "chi_sim+eng", "--psm", "3"));
+            // 上传会去除原始 DPI；给 OCR 固定参考分辨率，避免小字截图被页面布局误判漏行。
+            var args = new ArrayList<>(List.of(tesseract.toString(), input.toString(), "stdout", "-l", "chi_sim+eng",
+                "--psm", "3", "--dpi", "300"));
             // 便携版优先用随同 tesseract.exe 放置的语言包，不依赖另一台电脑的 TESSDATA_PREFIX。
             Path tessdata = tesseract.resolveSibling("tessdata");
             if (Files.isDirectory(tessdata)) args.addAll(List.of("--tessdata-dir", tessdata.toString()));
@@ -83,8 +97,9 @@ public class LocalMediaText {
                 "-protocol_whitelist", "file", "-f", "mp3", "-i", input.toString(), "-map", "0:a:0", "-map_metadata", "-1",
                 "-t", "60", "-ar", "16000", "-ac", "1", "-c:a", "pcm_s16le", "-f", "wav", wave.toString()),
                 Duration.ofSeconds(25), false);
+            if (isSilentPcm(wave)) return "";
             command("whisper", List.of(whisper.toString(), "-m", model.toString(), "-f", wave.toString(), "-l", language,
-                "-ng", "-t", "2", "-nt", "-otxt", "-of", working.resolve("result").toString()),
+                "-ng", "-t", Integer.toString(whisperThreads), "-nt", "-otxt", "-of", working.resolve("result").toString()),
                 Duration.ofSeconds(150), false);
             try (var stream = Files.newInputStream(output)) { return normalizeTranscription(bounded(stream), language); }
         } finally {
@@ -92,6 +107,25 @@ public class LocalMediaText {
             deleteTemporary(output);
             deleteTemporary(wave);
             deleteTemporary(working);
+        }
+    }
+
+    static boolean isSilentPcm(Path wav) throws IOException {
+        try (var input = AudioSystem.getAudioInputStream(wav.toFile())) {
+            var format = input.getFormat();
+            if (!AudioFormat.Encoding.PCM_SIGNED.equals(format.getEncoding()) || format.getSampleSizeInBits() != 16
+                    || format.getChannels() != 1 || format.isBigEndian()) return false;
+            // 只跳过解码后近乎数字静音的录音；不以主观音量截掉轻声，也不改变录音原件。
+            byte[] block = new byte[8192];
+            for (int n; (n = input.read(block)) > 0;) {
+                for (int i = 0; i + 1 < n; i += 2) {
+                    int sample = (short) ((block[i] & 255) | (block[i + 1] << 8));
+                    if (Math.abs(sample) > 2) return false;
+                }
+            }
+            return true;
+        } catch (UnsupportedAudioFileException invalid) {
+            return false; // 未识别的布局仍交给 Whisper，不当作静音。
         }
     }
 

@@ -1,6 +1,7 @@
 import { localAvatar, nicknameError } from '../../model/profile';
+import { readMedia } from '../../state/media-read';
 import { PageView } from '../../state/page-view';
-import { downloadForSession, saveOwnProfile, sessionView } from '../../state/session';
+import { saveOwnProfile, sessionView } from '../../state/session';
 
 const revisions = new WeakMap<object, number>();
 const view = new PageView();
@@ -20,7 +21,7 @@ Page({
     revisions.set(this, revision);
     this.setData({ nickname: profile?.nickname || '', avatar: '', selectedAvatar: '', signedIn: Boolean(profile), error: '' });
     if (profile?.avatarPath) {
-      void downloadForSession(revision, profile.avatarPath).then((avatar) => {
+      void readMedia(revision, profile.avatarPath).then((avatar) => {
         if (revisions.get(this) === revision && sessionView().profile === profile) this.setData({ avatar });
       }).catch(() => { /* 读取失败时显示默认头像。 */ });
     }

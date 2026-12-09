@@ -15,10 +15,11 @@ export async function choosePhotos(remaining: number): Promise<Attachment[]> {
   const chosen = await new Promise<WxTempImage[]>((resolve, reject) => {
     const fail = (error: WxFailure) => canceled(error) ? resolve([]) : reject(new Error('未能选择图片，请检查权限'));
     if (typeof wx.chooseMedia === 'function') {
-      wx.chooseMedia({ count, mediaType: ['image'], sourceType: ['album', 'camera'],
+      // 不让微信先压缩截图；列表仍使用服务端生成的缩略图。
+      wx.chooseMedia({ count, mediaType: ['image'], sourceType: ['album', 'camera'], sizeType: ['original'],
         success: (result) => resolve(result.tempFiles), fail });
     } else {
-      wx.chooseImage({ count, sourceType: ['album', 'camera'],
+      wx.chooseImage({ count, sourceType: ['album', 'camera'], sizeType: ['original'],
         success: (result) => resolve(result.tempFiles.map((file) => ({ tempFilePath: file.path, size: file.size }))), fail });
     }
   });

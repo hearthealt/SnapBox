@@ -11,11 +11,13 @@ import com.snapbox.security.AuthScope;
 import com.snapbox.service.RecognitionService;
 import com.snapbox.storage.LocalMediaStorage;
 import java.time.Clock;
+import java.time.Duration;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -23,6 +25,8 @@ import org.springframework.http.HttpStatus;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 @Service
 public class RecognitionServiceImpl implements RecognitionService {
@@ -35,6 +39,7 @@ public class RecognitionServiceImpl implements RecognitionService {
     private final LocalMediaStorage storage;
     private final Clock clock;
     private final AtomicBoolean running = new AtomicBoolean();
+    private final AtomicBoolean requested = new AtomicBoolean();
 
     RecognitionServiceImpl(RecognitionMapper jobs,RecordMapper records,UserMapper users,
             LocalMediaText engine,LocalMediaStorage storage,Clock clock) {
@@ -58,41 +63,74 @@ public class RecognitionServiceImpl implements RecognitionService {
             if (jobs.queued(owner)>=16) throw new ApiProblem(HttpStatus.TOO_MANY_REQUESTS,42900,"等待识别的附件过多");
             if (jobs.enqueue(owner,recordId,attachmentId,now())==0) throw ApiProblem.notFound();
             row=new AttachmentText(row.id(),row.kind(),"PENDING",null);
+            // 提交后其他连接才能读到 PENDING，事务回滚时不唤醒识别。
+            if (TransactionSynchronizationManager.isSynchronizationActive()) {
+                TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                    @Override public void afterCommit() { wake(); }
+                });
+            } else wake();
         }
         return item(row);
     }
 
     @Scheduled(initialDelay=2_500,fixedDelay=2_500)
     public void schedule() {
-        boolean image=engine.available("image"), voice=engine.available("voice");
-        if ((!image && !voice) || !running.compareAndSet(false,true)) return;
-        // 单实例最多一个进程；不占提醒调度线程，数据库租约防止旧任务完成时覆盖新结果。
-        Thread.ofVirtual().start(() -> {
-            try { processNext(image,voice); }
+        // 定时扫描仅作重启恢复、异常兜底；正常请求由提交回调直接唤醒。
+        if (!running.get()) wake();
+    }
+
+    private void wake() {
+        requested.set(true);
+        runIfIdle();
+    }
+
+    private void runIfIdle() {
+        if (!running.compareAndSet(false,true)) return;
+        // 同一实例串行处理，避免 OCR/语音互抢 CPU；有积压时连续领取，不等下一轮扫描。
+        Thread.ofVirtual().name("snapbox-recognition").start(() -> {
+            requested.set(false);
+            try {
+                boolean image=engine.available("image"), voice=engine.available("voice");
+                if (!image && !voice) return;
+                for (int i=0;i<32;i++) if (!processNext(image,voice)) return;
+                requested.set(true);
+            }
             catch (RuntimeException e) { log.warn("附件识别调度未完成 reason={}",e.getClass().getSimpleName()); }
-            finally { running.set(false); }
+            finally {
+                running.set(false);
+                // 防止空队列检查与新事务提交同时发生时漏掉唤醒。
+                if (requested.get()) runIfIdle();
+            }
         });
     }
 
-    void processNext(boolean image, boolean voice) {
+    private boolean processNext(boolean image, boolean voice) {
         var now=now();
         var stale=now.minusMinutes(4);
         var task=jobs.next(stale,image,voice);
-        if (task==null) return;
+        if (task==null) return false;
         String run=UUID.randomUUID().toString();
-        if (jobs.claim(task.id(),run,now,stale)!=1) return;
-        String text;
+        if (jobs.claim(task.id(),run,now,stale)!=1) return false;
+        long queueMs=task.queuedAt()==null?0:Math.max(0,Duration.between(task.queuedAt(),now).toMillis());
+        long start=System.nanoTime();
+        String text=null, status, reason=null;
         try {
             text=engine.read(task.kind(),storage.read(task.storedPath()));
+            status=text.isBlank()?"EMPTY":"READY";
         } catch (Exception e) {
             if (e instanceof InterruptedException) Thread.currentThread().interrupt();
-            String reason = e instanceof LocalMediaText.EngineFailure failure ? failure.reason() : e.getClass().getSimpleName();
-            log.warn("附件识别失败 attachmentId={} kind={} reason={}",task.id(),task.kind(),reason);
-            jobs.finish(task.id(),run,"FAILED",null,now());
-            return;
+            status="FAILED";
+            reason=e instanceof LocalMediaText.EngineFailure failure ? failure.reason() : e.getClass().getSimpleName();
         }
         // 删除或移除附件后，晚到结果不能再被写入。
-        jobs.finish(task.id(),run,text.isBlank()?"EMPTY":"READY",text.isBlank()?null:text,now());
+        long engineMs=TimeUnit.NANOSECONDS.toMillis(System.nanoTime()-start);
+        if (jobs.finish(task.id(),run,status,"READY".equals(status)?text:null,now())==1) {
+            if (reason==null) log.info("附件识别完成 attachmentId={} kind={} status={} queueMs={} engineMs={}",
+                task.id(),task.kind(),status,queueMs,engineMs);
+            else log.warn("附件识别失败 attachmentId={} kind={} queueMs={} engineMs={} reason={}",
+                task.id(),task.kind(),queueMs,engineMs,reason);
+        }
+        return !Thread.currentThread().isInterrupted();
     }
 
     private Item item(AttachmentText row) {

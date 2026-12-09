@@ -485,6 +485,7 @@ paths:
                 uploadKey: {type: string, format: uuid, description: 本次文件上传的 UUID}
                 kind: {type: string, enum: [image, voice], default: image}
                 durationMs: {type: integer, minimum: 300, maximum: 60000, description: 语音必填；图片不传}
+                checkDuplicate: {type: boolean, default: false, description: 单附件纯媒体新建时查询重复提示；不影响暂存和正式绑定。}
       responses:
         '200':
           description: 上传就绪或同文件重放
@@ -501,6 +502,17 @@ paths:
                           id: {$ref: '#/components/schemas/Id'}
                           status: {type: string, enum: [STAGED, BOUND]}
                           expiresAt: {type: string, format: date-time, nullable: true}
+                          duplicateMatches:
+                            type: array
+                            maxItems: 5
+                            description: 请求单附件查重且查询成功时返回；空数组表示未发现重复，省略表示客户端可另外查询。
+                            items:
+                              type: object
+                              required: [id, title, status]
+                              properties:
+                                id: {$ref: '#/components/schemas/Id'}
+                                title: {type: string}
+                                status: {type: integer, enum: [0, 1, 2]}
         '409': {$ref: '#/components/responses/ApiFailure'}
         '413': {$ref: '#/components/responses/ApiFailure'}
         '422': {$ref: '#/components/responses/ApiFailure'}
@@ -780,12 +792,13 @@ components:
               - properties:
                   data:
                     type: object
-                    required: [token, tokenType, expiresAt, user]
+                    required: [token, tokenType, expiresAt, user, profileComplete]
                     properties:
                       token: {type: string, description: 需私密保存的应用令牌}
                       tokenType: {type: string, enum: [Bearer]}
                       expiresAt: {type: string, format: date-time}
                       user: {$ref: '#/components/schemas/Profile'}
+                      profileComplete: {type: boolean, description: 登录响应已包含当前资料；为 false 时需补齐头像或昵称，旧服务无此字段则另取资料。}
     AccountDeletion:
       description: 已注销，所有旧会话失效，媒体清理已入队
       content:

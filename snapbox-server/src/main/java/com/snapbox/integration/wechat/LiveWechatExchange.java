@@ -7,6 +7,7 @@ import com.snapbox.common.ApiResponse;
 import com.snapbox.exception.ApiProblem;
 import java.net.URI;
 import java.util.List;
+import java.util.concurrent.TimeUnit;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.slf4j.MDC;
@@ -37,6 +38,18 @@ final class LiveWechatExchange implements WechatCodeExchange {
 
     @Override
     public Identity exchange(String code) {
+        long start = System.nanoTime();
+        try {
+            return exchangeCode(code);
+        } finally {
+            long elapsed = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start);
+            // 仅记录计时和请求编号，换码地址的查询参数包含微信凭证。
+            if (elapsed >= 300) log.info("微信换码耗时 requestId={} durationMs={}", MDC.get(ApiResponse.REQUEST_ID), elapsed);
+            else log.debug("微信换码耗时 requestId={} durationMs={}", MDC.get(ApiResponse.REQUEST_ID), elapsed);
+        }
+    }
+
+    private Identity exchangeCode(String code) {
         URI uri = UriComponentsBuilder.fromUriString(CODE_ENDPOINT)
             .queryParam("appid", "{appId}").queryParam("secret", "{secret}")
             .queryParam("js_code", "{code}").queryParam("grant_type", "authorization_code")

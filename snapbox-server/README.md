@@ -88,5 +88,6 @@ database/snapbox-v1.sql               # 首版空库结构
 
 - `mvn verify` 验证 API 路由、规则、签名游标、微信适配器等；不自动请求真实微信。
 - 要运行真实 MySQL 集成测试，提供 `SNAPBOX_IT_DB_URL=jdbc:mysql://127.0.0.1:<端口>/snapbox_it_<十六进制>`（不附加连接参数）、`SNAPBOX_IT_DB_USER`、`SNAPBOX_IT_DB_PASSWORD`。测试只在全新空库加载 `database/snapbox-v1.sql`，不允许连接业务库；登录和微信送达走测试替身。测试只创建合成内容，数据库和附件均与业务环境隔离。
+- `TextApiMySqlTest` 会启动仅绑定本机的随机端口，除了原有的功能回归，还通过 TCP/HTTP 覆盖 `openapi-v1.yaml` 的全部操作并打印耗时（读接口多次采样，写接口主要验证功能）。测试不走线上域名和真实微信；[线上慢接口排查](../docs/11-开发测试与发布运维.md#5-全链路接口耗时)需另测。
 - 本机引擎测试：给 `SNAPBOX_IT_OCR_EXECUTABLE` 指定 Tesseract 路径，`mvn verify` 会用生成的图片实际识别。语音真实引擎测试需 FFmpeg、whisper-cli、多语言模型和合成/公开 MP3，详见[识别专项](../docs/06-内容识别与搜索.md#5-附件识别和本机引擎)。
 - `/healthz`、应用日志与数据库/文件备份必须纳入部署检查。发布前的真机与环境核对见[发布运维](../docs/11-开发测试与发布运维.md)。

@@ -20,10 +20,10 @@ public interface UserMapper {
     void upsertIdentity(@Param("appId") String appId, @Param("openid") String openid, @Param("now") LocalDateTime now);
 
     @Select("""
-        SELECT id, nickname, zone_id, app_id FROM sb_user
+        SELECT id, nickname, zone_id, avatar_path FROM sb_user
         WHERE app_id = #{appId} AND openid = #{openid} AND status = 'ACTIVE'
         """)
-    UserAccount activeByIdentity(@Param("appId") String appId, @Param("openid") String openid);
+    UserProfile profileByIdentity(@Param("appId") String appId, @Param("openid") String openid);
 
     @Select("SELECT id, nickname, zone_id, avatar_path FROM sb_user WHERE id = #{id} AND status = 'ACTIVE'")
     UserProfile profile(@Param("id") long id);

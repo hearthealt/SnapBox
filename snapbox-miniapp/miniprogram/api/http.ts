@@ -1,3 +1,5 @@
+import { startNetworkTiming } from './timing';
+
 export type ApiErrorKind = 'http' | 'network' | 'protocol' | 'session';
 
 export class ApiError extends Error {
@@ -85,11 +87,14 @@ export function request<T>(origin: string, path: string, options: RequestOptions
   if (options.recordVersion !== undefined) header['X-Record-Version'] = String(options.recordVersion);
 
   return new Promise<T>((resolve, reject) => {
+    const method = options.method || 'GET';
+    const endTiming = startNetworkTiming(method, path);
     let task: ReturnType<typeof wx.request> | undefined;
     let watchdog: TimerId | undefined;
     const stopWatchdog = () => { if (watchdog !== undefined) clearTimeout(watchdog); };
     const offline = () => {
       stopWatchdog();
+      endTiming?.('network-error');
       reject(new ApiError('network', '连接失败，请检查网络后重试'));
     };
     if (options.timeoutMs !== undefined) {
@@ -100,10 +105,11 @@ export function request<T>(origin: string, path: string, options: RequestOptions
       }, options.timeoutMs);
     }
     try {
-      task = wx.request({ url: `${origin}${path}`, method: options.method || 'GET', header, timeout: options.timeoutMs ?? 25_000,
+      task = wx.request({ url: `${origin}${path}`, method, header, timeout: options.timeoutMs ?? 25_000,
         ...(options.body ? { data: JSON.stringify(options.body) } : {}),
-        success: ({ statusCode, data }) => {
+        success: ({ statusCode, data, header: received }) => {
           stopWatchdog();
+          endTiming?.(statusCode, received, data);
           try {
             resolve(decodeResponse(statusCode, data, path, decode));
           } catch (error) { reject(error); }
@@ -120,19 +126,39 @@ export function uploadAvatar<T>(origin: string, path: string, token: string, fil
 }
 
 export function uploadFile<T>(origin: string, path: string, token: string, filePath: string, name: 'file' | 'avatar',
-    fields: Record<string,string>, decode: (data: unknown) => T): Promise<T> {
+    fields: Record<string,string>, decode: (data: unknown) => T, onProgress?: (progress:number)=>void): Promise<T> {
   return new Promise<T>((resolve, reject) => {
-    const offline = () => reject(new ApiError('network', '上传失败，请检查网络后重试'));
+    const endTiming = startNetworkTiming('UPLOAD', path);
+    let finished = false;
+    const offline = () => {
+      finished = true;
+      endTiming?.('network-error');
+      reject(new ApiError('network', '上传失败，请检查网络后重试'));
+    };
     try {
-      wx.uploadFile({ url: `${origin}${path}`, filePath, name, formData: fields, timeout: path === '/api/v1/backup/restore' ? 300_000 : 60_000,
+      const task = wx.uploadFile({ url: `${origin}${path}`, filePath, name, formData: fields, timeout: path === '/api/v1/backup/restore' ? 300_000 : 60_000,
         header: { Accept: 'application/json', Authorization: `Bearer ${token}` },
-        success: ({ statusCode, data }) => {
+        success: ({ statusCode, data, header: received }) => {
+          finished = true;
           let payload: unknown;
           try { payload = JSON.parse(data); } catch { /* 非 JSON 错误正文不使用。 */ }
+          endTiming?.(statusCode, received, payload);
           try { resolve(decodeResponse(statusCode, payload, path, decode)); }
           catch (error) { reject(error); }
         }, fail: offline,
       });
+      if (onProgress && task?.onProgressUpdate && !finished) {
+        let last = 0;
+        try {
+          task.onProgressUpdate(({progress})=>{
+            const value = Math.floor(Math.min(100,progress));
+            // 进度仅用于反馈，每十个百分点刷新一次，避免大文件产生大量 setData。
+            if (finished || !Number.isFinite(value) || value<=last || (value<100 && value-last<10)) return;
+            last=value;
+            onProgress(value);
+          });
+        } catch { /* 不支持进度时，仍照常上传。 */ }
+      }
     } catch { offline(); }
   });
 }
@@ -144,10 +170,15 @@ export function isDownloadPath(path: unknown): path is string {
 export function downloadFile(origin: string, path: string, token: string): Promise<string> {
   if (!isDownloadPath(path)) return Promise.reject(protocolError());
   return new Promise((resolve,reject) => {
-    const fail = () => reject(new ApiError('network','无法读取文件，请重试'));
+    const endTiming = startNetworkTiming('DOWNLOAD', path);
+    const fail = () => {
+      endTiming?.('network-error');
+      reject(new ApiError('network','无法读取文件，请重试'));
+    };
     try {
       wx.downloadFile({url:origin+path,header:{Authorization:'Bearer '+token},timeout:path === '/api/v1/backup' ? 300_000 : 30_000,
-        success:({statusCode,tempFilePath})=>{
+        success:({statusCode,tempFilePath,header:received})=>{
+          endTiming?.(statusCode,received);
           if(statusCode!==200) { reject(new ApiError('http',rejectionMessage(statusCode,undefined,path),statusCode)); return; }
           if(typeof tempFilePath !== 'string' || !tempFilePath) { reject(protocolError()); return; }
           resolve(tempFilePath);

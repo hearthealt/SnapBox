@@ -10,7 +10,9 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import javax.imageio.IIOImage;
 import javax.imageio.ImageIO;
+import javax.imageio.ImageWriteParam;
 import javax.imageio.stream.MemoryCacheImageInputStream;
 import javax.imageio.stream.MemoryCacheImageOutputStream;
 import org.springframework.http.HttpStatus;
@@ -48,10 +50,15 @@ record UploadMedia(String extension, String mime, byte[] full, byte[] thumb, int
                     if (image == null) throw invalidImage();
                     if (!png) image = orient(image, jpegOrientation(bytes));
                     w=image.getWidth(); h=image.getHeight();
-                    byte[] clean = encode(png ? image : rgb(image, w, h), png ? "png" : "jpeg");
+                    String outputFormat = png ? "png" : "jpeg";
+                    BufferedImage full = png ? image : rgb(image, w, h);
+                    // PNG 仍是无损，只降低压缩计算量；完整 JPEG 提高质量，防止截图小字和细线变糊。
+                    byte[] clean = encode(full, outputFormat, png ? 0.70f : 0.93f);
+                    // 大图优先保留既有大小限制和兼容性，而不是降分辨率或返回超限文件。
+                    if (clean.length > IMAGE_LIMIT) clean = encode(full, outputFormat, -1f);
                     if (clean.length > IMAGE_LIMIT) throw new ApiProblem(HttpStatus.PAYLOAD_TOO_LARGE,41300,"图片处理后超过 10 MiB，请压缩后再试");
                     double scale = Math.min(1, 420.0 / Math.max(w, h));
-                    byte[] thumb = encode(rgb(image, Math.max(1, (int)(w*scale)), Math.max(1, (int)(h*scale))), "jpeg");
+                    byte[] thumb = encode(rgb(image, Math.max(1, (int)(w*scale)), Math.max(1, (int)(h*scale))), "jpeg", -1f);
                     return new UploadMedia(png ? "png" : "jpg", png ? "image/png" : "image/jpeg", clean, thumb, w, h, 0, hash(bytes, 0));
                 } finally { reader.dispose(); }
             }
@@ -72,11 +79,21 @@ record UploadMedia(String extension, String mime, byte[] full, byte[] thumb, int
         return target;
     }
 
-    private static byte[] encode(BufferedImage image, String format) throws IOException {
+    private static byte[] encode(BufferedImage image, String format, float quality) throws IOException {
         var bytes = new ByteArrayOutputStream();
+        var writers = ImageIO.getImageWritersByFormatName(format);
+        if (!writers.hasNext()) throw new IOException("图片编码不可用");
+        var writer = writers.next();
         try (var output = new MemoryCacheImageOutputStream(bytes)) {
-            if (!ImageIO.write(image, format, output)) throw new IOException("图片编码不可用");
-        }
+            writer.setOutput(output);
+            var params = writer.getDefaultWriteParam();
+            if (quality >= 0) {
+                params.setCompressionMode(ImageWriteParam.MODE_EXPLICIT);
+                params.setCompressionQuality(quality);
+            }
+            // 不传原始元数据，避免把位置、设备或应用信息写回。
+            writer.write(null, new IIOImage(image, null, null), params);
+        } finally { writer.dispose(); }
         return bytes.toByteArray();
     }
 

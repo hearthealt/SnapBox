@@ -1,11 +1,12 @@
 import { isServerId } from '../api/fields';
-import { ApiError, objectOf, protocolError } from '../api/http';
+import { ApiError } from '../api/http';
 import { createText, editRecord, trashRecord } from '../api/records';
 import type { RecordSummary, TextDraft } from '../api/records';
 import { newWriteKey } from '../platform/write-key';
 import type { DraftFile } from './media-draft';
+import { uploadAttachment } from './attachment-upload';
 import { forgetDetail, rememberDetail } from './offline-cache';
-import { offlineScope, restoreSession, sessionView, subscribeSession, uploadForSession } from './session';
+import { offlineScope, restoreSession, sessionView, subscribeSession } from './session';
 import type { OfflineScope } from './session';
 import { normalizeDraft, SAFE_REPLAY_MS } from './text-save';
 import type { FrozenCreate } from './text-save';
@@ -263,13 +264,7 @@ async function prepare(fs: WxFileSystem, dir: string, job: Job, revision: number
   if (existing) return existing;
   const attachmentIds: string[] = [];
   for (const [i,f] of job.files.entries()) {
-    const fields: Record<string,string> = {kind:f.kind,uploadKey:f.key};
-    if (f.kind === 'voice') fields.durationMs = String(f.durationMs);
-    const id = await uploadForSession(revision,filePath(dir,job,i),fields,(raw)=>{
-      const {id,status}=objectOf(raw);
-      if (!isServerId(id) || (status !== 'STAGED' && status !== 'BOUND')) throw protocolError();
-      return id;
-    });
+    const {id} = await uploadAttachment(revision,filePath(dir,job,i),f.kind,f.key,f.durationMs);
     attachmentIds.push(id);
   }
   const change=job.change;
@@ -329,9 +324,9 @@ function retryLater(): void {
   if (!foreground || isKnownOffline() || wake !== undefined || !pendingItems().some((i)=>!i.problem)) return;
   wake = setTimeout(()=>{ wake=undefined; activate(); },25_000);
 }
-function activate(): void {
+function activate(restoring?: ReturnType<typeof restoreSession>): void {
   if (!foreground || isKnownOffline()) return;
-  void restoreSession().then(()=>foreground ? syncOutbox() : 0).catch(()=>{}).finally(retryLater);
+  void (restoring ?? restoreSession()).then(()=>foreground ? syncOutbox() : 0).catch(()=>{}).finally(retryLater);
 }
 export function showOutbox(): void {
   foreground = true;
@@ -343,14 +338,16 @@ export function showOutbox(): void {
     });
   }
   publish();
+  // 有缓存凭证时让后端校验与网络类型查询并行；同步仍等网络确认。
+  const restoring = isKnownOffline() ? undefined : restoreSession();
   const check=++networkRevision;
   if (wx.getNetworkType) wx.getNetworkType({
     success:({networkType})=>{
       if (check!==networkRevision || !foreground) return;
-      online=networkType!=='none'; publish(); activate();
-    }, fail:()=>{ if(check===networkRevision) activate(); },
+      online=networkType!=='none'; publish(); activate(restoring);
+    }, fail:()=>{ if(check===networkRevision) activate(restoring); },
   });
-  else activate();
+  else activate(restoring);
 }
 export function hideOutbox(): void {
   foreground=false;

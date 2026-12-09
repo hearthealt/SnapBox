@@ -90,11 +90,11 @@ Page({
     this.setData({ busy: true });
     try {
       const { text, source, files } = this.data;
-      const current = () => sameTextSave(this, attempt);
+      const current = () => sameTextSave(this, attempt) && sessionView().revision === account.revision;
       const result = await saveNew(attempt, {content:text,sourceType:files.length?2:source}, files,
-        () => mediaDraft(this).prepare(account.revision,files,(id,state)=>{
-          if(current()) this.setData({files:this.data.files.map(f=>f.id===id?{...f,state}:f)});
-        }), current);
+        checkDuplicate => mediaDraft(this).prepare(account.revision,files,(id,state,progress=0)=>{
+          if(current()) this.setData({files:this.data.files.map(f=>f.id===id?{...f,state,progress}:f)});
+        },checkDuplicate), current);
       if (result==='cancelled' || !sameTextSave(this, attempt)) return;
       resetMediaDraft(this);
       this.setData(emptyDraft);

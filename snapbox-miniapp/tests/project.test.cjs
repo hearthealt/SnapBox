@@ -317,6 +317,9 @@ test('三页登录原地验证，只有缺资料时显示头像和可选昵称�
   assert.equal(rule(loginStyle, '.with-keyboard .sb-button.login-repick').display, 'none');
   assert.ok(parseFloat(rule(loginStyle, '.login-portrait-stub').width) >= 72);
   assert.equal(rule(loginStyle, '.login-name').width, '100%');
+  assert.match(login, /<view class="login-actions">\s*<button[^>]*form-type="submit"/);
+  assert.equal(rule(loginStyle, '.login-actions')['padding-top'], '16px');
+  assert.equal(rule(loginStyle, '.with-keyboard .login-actions')['padding-top'], '12px');
   assert.ok(parseFloat(rule(loginStyle, '.sb-button.login-done')['min-height']) >= 44);
   const home = readFileSync(fileAt(root, 'pages/index/index.wxml'), 'utf8');
   assert.match(home, /<textarea class="capture-text"/);

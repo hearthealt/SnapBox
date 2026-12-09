@@ -1,16 +1,17 @@
-import { isServerId } from '../api/fields';
-import { objectOf, protocolError } from '../api/http';
-import type { ServerAttachment } from '../api/records';
-import { downloadForSession, requestForSession, sessionView, uploadForSession } from './session';
+import type { RecordDuplicate, ServerAttachment } from '../api/records';
+import { requestForSession, sessionView } from './session';
 import { newWriteKey } from '../platform/write-key';
 import { notify } from '../platform/actions';
-import { cachedMedia, rememberMedia } from './offline-cache';
+import { ATTACHMENT_UPLOAD_LIMIT, uploadAttachment } from './attachment-upload';
+import { readMedia } from './media-read';
 
 export interface DraftFile {
   id: string; kind: 'image'|'voice'; local: string; durationMs: number;
   serverId?: string; remote?: string; thumbnail?: string;
   state?: 'uploading'|'ready'|'failed';
+  progress?: number;
 }
+export interface PreparedMedia { ids: string[]; duplicateMatches?: RecordDuplicate[] }
 export function storedFiles(source:ServerAttachment[]):DraftFile[] {
   return source.map(file=>({id:file.id,kind:file.kind,local:'',durationMs:file.durationMs,
     serverId:file.id,remote:file.path,thumbnail:file.thumbnailPath}));
@@ -19,26 +20,37 @@ export function storedFiles(source:ServerAttachment[]):DraftFile[] {
 // 编辑器或首页的暂存只在内存里；未知结果用同一个上传 UUID 重试。
 class MediaDraft {
   private readonly receipts=new Map<string,{key:string; serverId?:string}>();
-  async prepare(revision:number,files:DraftFile[],onState:(id:string,state:DraftFile['state'])=>void):Promise<string[]> {
-    const ids:string[]=[];
-    for (const file of files) {
-      if(file.serverId) { ids.push(file.serverId); continue; }
-      let receipt=this.receipts.get(file.id);
-      if(!receipt) { receipt={key:await newWriteKey()}; this.receipts.set(file.id,receipt); }
-      if(receipt.serverId) { ids.push(receipt.serverId); continue; }
-      onState(file.id,'uploading');
-      try {
-        const fields:Record<string,string>={uploadKey:receipt.key,kind:file.kind};
-        if(file.kind==='voice') fields.durationMs=String(file.durationMs);
-        const id=await uploadForSession(revision,file.local,fields,value=>{
-          const {id,status}=objectOf(value);
-          if(!isServerId(id)||(status!=='STAGED'&&status!=='BOUND')) throw protocolError();
-          return id;
-        });
-        receipt.serverId=id; ids.push(id); onState(file.id,'ready');
-      } catch(error) { onState(file.id,'failed'); throw error; }
-    }
-    return ids;
+  async prepare(revision:number,files:DraftFile[],onState:(id:string,state:DraftFile['state'],progress?:number)=>void,
+      checkDuplicate=false):Promise<PreparedMedia> {
+    const prepared:PreparedMedia={ids:new Array<string>(files.length)};
+    let next=0, failed=false, firstError:unknown;
+    const worker=async()=>{
+      while (!failed && next<files.length) {
+        const i=next++, file=files[i];
+        try {
+          if (file.serverId) { prepared.ids[i]=file.serverId; continue; }
+          let receipt=this.receipts.get(file.id);
+          if (!receipt) { receipt={key:await newWriteKey()}; this.receipts.set(file.id,receipt); }
+          if (receipt.serverId) { prepared.ids[i]=receipt.serverId; continue; }
+          if (failed) return;
+          onState(file.id,'uploading');
+          const result=await uploadAttachment(revision,file.local,file.kind,receipt.key,file.durationMs,
+            {checkDuplicate:checkDuplicate && files.length===1,stillNeeded:()=>!failed,
+              onProgress:progress=>onState(file.id,'uploading',progress)});
+          receipt.serverId=result.id;
+          prepared.ids[i]=result.id; // 完成顺序不改变收纳中的图片顺序。
+          prepared.duplicateMatches=result.duplicateMatches;
+          onState(file.id,'ready');
+        } catch (error) {
+          if (!failed) { failed=true; firstError=error; }
+          onState(file.id,'failed');
+        }
+      }
+    };
+    // 一项失败后不再启动剩余附件；等已发出的附件收敛并保留回执，才回到草稿或离线队列。
+    await Promise.all(Array.from({length:Math.min(files.length,ATTACHMENT_UPLOAD_LIMIT)},worker));
+    if (failed) throw firstError;
+    return prepared;
   }
   remove(revision:number,id:string):void {
     const item=this.receipts.get(id); this.receipts.delete(id);
@@ -54,29 +66,16 @@ export function mediaDraft(page:object):MediaDraft {
 }
 export function resetMediaDraft(page:object):void { drafts.delete(page); }
 
-let active=0;
-const waiting:(()=>void)[]=[];
-export function readMedia(revision:number,path:string,localOnly=false):Promise<string> {
-  const local=revision===sessionView().revision?cachedMedia(path):undefined;
-  if (local) return Promise.resolve(local);
-  if (localOnly) return Promise.reject(new Error('未下载此附件，请联网查看'));
-  return new Promise((resolve,reject)=>{
-    const run=()=>{
-      active++;
-      void downloadForSession(revision,path).then(temp=>{ rememberMedia(revision,path,temp); return temp; }).then(resolve,reject).finally(()=>{ active--;waiting.shift()?.(); });
-    };
-    if(active<3) run(); else waiting.push(run);
-  });
-}
 export function loadFilePreviews(revision:number,files:DraftFile[],update:(id:string,local:string)=>void,localOnly=false):void {
   for(const file of files) {
     const path=file.kind==='voice'?file.remote:file.thumbnail;
-    if(path&&!file.local) void readMedia(revision,path,localOnly).then(local=>update(file.id,local)).catch(()=>{});
+    if(path&&!file.local) void readMedia(revision,path,localOnly,'preview').then(local=>update(file.id,local)).catch(()=>{});
   }
 }
 export async function openImage(file:DraftFile,stillVisible:()=>boolean,localOnly=false,withMenu=false):Promise<void> {
   const {revision}=sessionView();
-  const path=file.remote?await readMedia(revision,file.remote,localOnly).catch(error=>{ if(localOnly&&file.local)return file.local; throw error; }):file.local;
+  // 离线也不能把列表缩略图交给原图预览菜单，否则长按保存会得到模糊版本。
+  const path=file.remote?await readMedia(revision,file.remote,localOnly):file.local;
   if(path&&stillVisible()&&revision===sessionView().revision) {
     wx.previewImage({urls:[path],current:path,...(withMenu?{showmenu:true}:{}),fail:()=>notify('图片无法预览')});
   }

@@ -1,6 +1,10 @@
 server:
   address: ${SNAPBOX_SERVER_ADDRESS:127.0.0.1}
   port: ${SNAPBOX_SERVER_PORT:8080}
+  compression:
+    enabled: true
+    mime-types: application/json
+    min-response-size: 1KB
   error:
     include-message: never
     include-stacktrace: never
@@ -67,6 +71,7 @@ snapbox:
     whisper-executable: ${SNAPBOX_WHISPER_EXECUTABLE:}
     whisper-model: ${SNAPBOX_WHISPER_MODEL:}
     whisper-language: ${SNAPBOX_WHISPER_LANGUAGE:zh}
+    whisper-threads: ${SNAPBOX_WHISPER_THREADS:0}
   wechat-reminders:
     enabled: ${SNAPBOX_WECHAT_REMINDERS_ENABLED:false}
     check-token-on-startup: ${SNAPBOX_WECHAT_REMINDER_TOKEN_CHECK_ON_STARTUP:false}

@@ -8,7 +8,7 @@ public final class AuthDtos {
     private AuthDtos() {}
 
     public record LoginRequest(String code) {}
-    public record Login(String token, String tokenType, Instant expiresAt, Profile user) {}
+    public record Login(String token, String tokenType, Instant expiresAt, Profile user, boolean profileComplete) {}
     public record Logout(boolean loggedOut) {}
     public record AccountDeletion(boolean deleted) {}
     public record ProfileEdit(String nickname, String zoneId) {}

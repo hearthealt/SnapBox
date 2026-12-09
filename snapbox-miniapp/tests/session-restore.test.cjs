@@ -11,6 +11,40 @@ async function mount(path, kind) {
   return { ...options, data: structuredClone(options.data), setData(patch) { Object.assign(this.data, patch); } };
 }
 
+test('新版登录直接使用后端资料：首次只补资料，退出再进不重读或上传', async () => {
+  const ui = fixtureWx();
+  const auth = await load('state/session.ts', true);
+  const avatarPath = '/api/v1/user/profile/avatar';
+  let profile = { ...fixtures.a, nickname: '收纳用户' };
+  let uploads = 0;
+  ui.handle = (request, base) => {
+    const reply = base();
+    if (request.path === '/api/v1/auth/wechat') {
+      return success({ ...reply.envelope.data, user: profile, profileComplete: Boolean(profile.avatarPath) });
+    }
+    assert.notEqual(request.path, '/api/v1/user/profile', '新版登录不应另外 GET 资料');
+    return reply;
+  };
+  wx.uploadFile = ({ formData, success: done }) => {
+    uploads++;
+    profile = { ...profile, nickname: formData.nickname, avatarPath };
+    done({ statusCode: 200, data: JSON.stringify(success(profile).envelope) });
+    return { abort() {} };
+  };
+  const owner = {};
+  assert.deepEqual(await auth.beginProfileLogin(owner), { needsAvatar: true, suggestedNickname: `收纳用户_${profile.id}` });
+  assert.equal(auth.sessionView().profile, null);
+  assert.equal(ui.storage.size, 0);
+  await auth.finishProfileLogin(owner, 'wxfile://tmp_avatar.png', '第一次填写的昵称');
+  assert.equal(await auth.signOut(), true);
+  assert.equal(await auth.beginProfileLogin(owner), null);
+  assert.deepEqual(auth.sessionView().profile, profile);
+  assert.equal(uploads, 1);
+  assert.deepEqual(ui.calls.map(({ method, path }) => `${method} ${path}`), [
+    'POST /api/v1/auth/wechat', 'POST /api/v1/auth/logout', 'POST /api/v1/auth/wechat',
+  ]);
+});
+
 test('重开小程序自动验证会话、展示已保存资料；短暂断网可重试，不再次登录或保存资料', async () => {
   const ui = fixtureWx();
   const first = await load('state/session.ts', true);
@@ -84,6 +118,22 @@ test('重开小程序自动验证会话、展示已保存资料；短暂断网�
   entry.detach();
   for (const page of [mine, home, inbox]) page.onUnload();
   assert.equal(await reopened.signOut(), true);
+});
+
+test('缓存会话不等待微信网络类型回调即可恢复首页', async () => {
+  const ui=fixtureWx(), first=await load('state/session.ts',true);
+  await first.signIn();
+  const reopened=await load('state/session.ts');
+  const app=await mount('app.ts','App'), home=await mount('pages/index/index.ts','Page');
+  wx.getNetworkType=()=>{};
+  ui.calls.length=0;
+  app.onShow(); home.onShow();
+  await tick();
+  assert.deepEqual(reopened.sessionView().profile,fixtures.a);
+  assert.equal(home.data.authenticated,true);
+  assert.equal(ui.logins,1);
+  assert.equal(ui.calls.filter(r=>r.path==='/api/v1/user/profile').length,1);
+  home.onUnload(); app.onHide(); await reopened.signOut();
 });
 
 test('恢复登录超时可原地重试；新登录失败保留旧凭证并可恢复', async (t) => {

@@ -13,16 +13,23 @@ import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import java.io.IOException;
 import java.util.UUID;
+import java.util.concurrent.TimeUnit;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.slf4j.MDC;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.jackson.Jackson2ObjectMapperBuilderCustomizer;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.web.filter.OncePerRequestFilter;
+import org.springframework.web.servlet.HandlerMapping;
 
 @Configuration(proxyBeanMethods = false)
 class ApiWebConfiguration {
+    private static final Logger log = LoggerFactory.getLogger(ApiWebConfiguration.class);
+    static final String AUTH_DURATION = ApiWebConfiguration.class.getName() + ".authMs";
     // 即使正文的 10,000 个补充平面字符都用 JSON 转义，也要能放入请求体。
     static final int MAX_BODY_BYTES = 160 * 1024;
     private static final int MAX_AVATAR_REQUEST_BYTES = (2 * 1024 + 16) * 1024;
@@ -40,44 +47,66 @@ class ApiWebConfiguration {
     }
 
     @Bean
-    OncePerRequestFilter privateResponses(ObjectMapper json) {
+    OncePerRequestFilter apiResponses(ObjectMapper json,
+            @Value("${SNAPBOX_HTTP_SLOW_MS:300}") long slowRequestMs) {
         return new OncePerRequestFilter() {
             @Override
             protected boolean shouldNotFilter(HttpServletRequest request) {
-                return !request.getRequestURI().startsWith(request.getContextPath() + "/api/v1/");
+                return !isApi(request) && !request.getRequestURI().equals(request.getContextPath() + "/healthz");
             }
 
             @Override
             protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response, FilterChain chain)
                     throws ServletException, IOException {
-                // 不接受外部提供的请求编号；私人记录响应禁止缓存。
+                long start = System.nanoTime();
+                // 不接受外部提供的请求编号。
                 String requestId = "req_" + UUID.randomUUID();
                 request.setAttribute(ApiResponse.REQUEST_ID, requestId);
                 response.setHeader("X-Request-Id", requestId);
-                response.setHeader(HttpHeaders.CACHE_CONTROL, "no-store");
+                boolean api = isApi(request);
+                if (api) response.setHeader(HttpHeaders.CACHE_CONTROL, "no-store");
+                boolean completed = false;
                 // 让同一请求中的微信换码日志可用 requestId 查找，结束后清理线程上的编号。
                 try (var ignored = MDC.putCloseable(ApiResponse.REQUEST_ID, requestId)) {
-                    // 大文件仅用于媒体和备份，JSON 保留原上限。
-                    String type = request.getContentType();
-                    boolean avatarUpload = "POST".equals(request.getMethod())
-                        && request.getRequestURI().equals(request.getContextPath() + "/api/v1/user/profile")
-                        && type != null && type.split(";", 2)[0].strip().equalsIgnoreCase(MediaType.MULTIPART_FORM_DATA_VALUE);
-                    boolean attachmentUpload = "POST".equals(request.getMethod())
-                        && request.getRequestURI().equals(request.getContextPath()+"/api/v1/attachments/upload")
-                        && type != null && type.split(";",2)[0].strip().equalsIgnoreCase(MediaType.MULTIPART_FORM_DATA_VALUE);
-                    boolean backupUpload = "POST".equals(request.getMethod())
-                        && request.getRequestURI().equals(request.getContextPath()+"/api/v1/backup/restore")
-                        && type != null && type.split(";",2)[0].strip().equalsIgnoreCase(MediaType.MULTIPART_FORM_DATA_VALUE);
-                    long limit = backupUpload ? BackupService.MAX_BYTES+1024*1024 : avatarUpload ? MAX_AVATAR_REQUEST_BYTES : attachmentUpload ? (10*1024L+32)*1024 : MAX_BODY_BYTES;
-                    if (request.getContentLengthLong() > limit) {
+                    if (api && request.getContentLengthLong() > bodyLimit(request)) {
                         response.setStatus(413);
                         response.setContentType(MediaType.APPLICATION_JSON_VALUE);
                         json.writeValue(response.getOutputStream(), new ApiResponse<>(41300, "请求内容过大", null, requestId));
-                        return;
+                    } else {
+                        chain.doFilter(request, response);
                     }
-                    chain.doFilter(request, response);
+                    completed = true;
+                } finally {
+                    long elapsed = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start);
+                    int status = completed || response.isCommitted() ? response.getStatus() : 500;
+                    if (elapsed >= Math.max(0, slowRequestMs) || status >= 500 || !completed) {
+                        // 只记录 Spring 的路由模板；提前被拒或未匹配时，不回退到原始 URL。
+                        Object route = request.getAttribute(HandlerMapping.BEST_MATCHING_PATTERN_ATTRIBUTE);
+                        log.info("接口耗时 requestId={} method={} route={} status={} durationMs={} authMs={}",
+                            requestId, request.getMethod(), route == null ? "unmatched" : route,
+                            status, elapsed, request.getAttribute(AUTH_DURATION));
+                    }
                 }
             }
+        };
+    }
+
+    private static boolean isApi(HttpServletRequest request) {
+        return request.getRequestURI().startsWith(request.getContextPath() + "/api/v1/");
+    }
+
+    private static long bodyLimit(HttpServletRequest request) {
+        // 大文件仅用于媒体和备份，JSON 保留原上限。
+        String type = request.getContentType();
+        if (!"POST".equals(request.getMethod()) || type == null
+                || !type.split(";", 2)[0].strip().equalsIgnoreCase(MediaType.MULTIPART_FORM_DATA_VALUE)) {
+            return MAX_BODY_BYTES;
+        }
+        return switch (request.getRequestURI().substring(request.getContextPath().length())) {
+            case "/api/v1/user/profile" -> MAX_AVATAR_REQUEST_BYTES;
+            case "/api/v1/attachments/upload" -> (10 * 1024L + 32) * 1024;
+            case "/api/v1/backup/restore" -> BackupService.MAX_BYTES + 1024 * 1024;
+            default -> MAX_BODY_BYTES;
         };
     }
 }

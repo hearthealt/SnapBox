@@ -13,8 +13,9 @@ import type { VoiceState } from '../../platform/voice';
 import { PageView } from '../../state/page-view';
 import { offlineScope, sessionView } from '../../state/session';
 import { saveNew } from '../../state/save-new';
-import { loadFilePreviews, mediaDraft, openImage, readMedia, resetMediaDraft, storedFiles } from '../../state/media-draft';
+import { loadFilePreviews, mediaDraft, openImage, resetMediaDraft, storedFiles } from '../../state/media-draft';
 import type { DraftFile } from '../../state/media-draft';
+import { readMedia } from '../../state/media-read';
 import { resetTextSave, sameTextSave, textSaveFor } from '../../state/text-save';
 
 const view=new PageView();
@@ -157,9 +158,9 @@ Page({
     const current=()=>sameTextSave(this,attempt)&&sessionView().revision===account.revision;
     this.setData({busy:true});
     try{
-      const upload=()=>mediaDraft(this).prepare(account.revision,files,(mediaId,state)=>{
-        if(current())this.setData({files:this.data.files.map(f=>f.id===mediaId?{...f,state}:f)});
-      });
+      const upload=(checkDuplicate=false)=>mediaDraft(this).prepare(account.revision,files,(mediaId,state,progress=0)=>{
+        if(current())this.setData({files:this.data.files.map(f=>f.id===mediaId?{...f,state,progress}:f)});
+      },checkDuplicate);
       const body={content,title,note,tagIds,sourceType:files.length?2 as const:0 as const,
         ...(typeIndex?{contentType:(typeIndex-1) as ContentType}:{})};
       let result:'online'|'offline'|'cancelled'='online';
@@ -171,7 +172,7 @@ Page({
         let queued=this.data.offlineCopy||!account.profile||isKnownOffline();
         if(!queued){
           try {
-            attachmentIds=await upload();
+            attachmentIds=(await upload()).ids;
             if(!current())return;
             rememberDetail(account.revision,await editRecord(account.revision,id,version,{...draft,attachmentIds}));
           }catch(error){ if(!current()||!isReadingUnavailable(error))throw error; queued=true; }

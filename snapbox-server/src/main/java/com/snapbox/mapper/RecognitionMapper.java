@@ -29,7 +29,7 @@ public interface RecognitionMapper {
         + VISIBLE + " AND " + OWNER + " AND a.id=#{id} AND a.text_status IN ('NONE','EMPTY','FAILED')")
     int enqueue(@Param("owner") long owner,@Param("record") long record,@Param("id") long id,@Param("now") LocalDateTime now);
 
-    @Select("SELECT a.id,a.kind,a.stored_path FROM " + JOIN + " WHERE " + VISIBLE + " AND " + ELIGIBLE
+    @Select("SELECT a.id,a.kind,a.stored_path,a.recognition_at AS queuedAt FROM " + JOIN + " WHERE " + VISIBLE + " AND " + ELIGIBLE
         + " AND ((#{image} AND a.kind='image') OR (#{voice} AND a.kind='voice')) ORDER BY a.recognition_at,a.id LIMIT 1")
     AttachmentText.Task next(@Param("stale") LocalDateTime stale,@Param("image") boolean image,@Param("voice") boolean voice);
 

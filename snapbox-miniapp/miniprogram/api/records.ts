@@ -97,13 +97,14 @@ export function readRecord(revision:number,id:string):Promise<TextDetail> {
   return requestForSession(revision,recordPath(id),{},value=>recordDetailOf(value,id));
 }
 export function findDuplicates(revision:number,content:string,attachmentIds:string[]):Promise<RecordDuplicate[]> {
-  return requestForSession(revision,'/api/v1/records/duplicates',{method:'POST',body:{content,attachmentIds},timeoutMs:2500},value=>{
-    if (!Array.isArray(value) || value.length>5) throw protocolError();
-    return value.map(raw=>{
-      const {id,title,status}=objectOf(raw);
-      if (!isServerId(id) || typeof title!=='string' || (status!==0 && status!==1 && status!==2)) throw protocolError();
-      return {id,title,status};
-    });
+  return requestForSession(revision,'/api/v1/records/duplicates',{method:'POST',body:{content,attachmentIds},timeoutMs:2500},duplicatesOf);
+}
+export function duplicatesOf(value:unknown):RecordDuplicate[] {
+  if (!Array.isArray(value) || value.length>5) throw protocolError();
+  return value.map(raw=>{
+    const {id,title,status}=objectOf(raw);
+    if (!isServerId(id) || typeof title!=='string' || (status!==0 && status!==1 && status!==2)) throw protocolError();
+    return {id,title,status};
   });
 }
 export function batchRecords(revision:number,action:BatchAction,records:BatchTarget[]):Promise<number> {

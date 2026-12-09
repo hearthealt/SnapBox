@@ -5,6 +5,7 @@ import com.snapbox.security.BearerTokens;
 import com.snapbox.service.AuthService;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
+import java.util.concurrent.TimeUnit;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.web.servlet.HandlerInterceptor;
 import org.springframework.web.servlet.config.annotation.InterceptorRegistry;
@@ -24,11 +25,17 @@ class PrivateApiConfiguration implements WebMvcConfigurer {
         registry.addInterceptor(new HandlerInterceptor() {
             @Override
             public boolean preHandle(HttpServletRequest request, HttpServletResponse response, Object handler) {
-                String token = BearerTokens.require(request);
-                request.setAttribute(AuthScope.ATTRIBUTE, auth.authenticate(token));
-                // 退出接口使用同一个已验证的令牌，只撤销当前会话。
-                request.setAttribute(BearerTokens.ATTRIBUTE, token);
-                return true;
+                long start = System.nanoTime();
+                try {
+                    String token = BearerTokens.require(request);
+                    request.setAttribute(AuthScope.ATTRIBUTE, auth.authenticate(token));
+                    // 退出接口使用同一个已验证的令牌，只撤销当前会话。
+                    request.setAttribute(BearerTokens.ATTRIBUTE, token);
+                    return true;
+                } finally {
+                    request.setAttribute(ApiWebConfiguration.AUTH_DURATION,
+                        TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start));
+                }
             }
         }).addPathPatterns("/api/v1/**").excludePathPatterns("/api/v1/auth/wechat");
     }

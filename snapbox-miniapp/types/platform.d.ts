@@ -18,12 +18,20 @@ interface PageContext<D> {
 }
 declare function Page<D extends object, M extends object>(options: { data: D } & M & ThisType<PageContext<D> & M>): void;
 declare function App(options: { onLaunch?(): void; onShow?(): void; onHide?(): void }): void;
-type ComponentContext<P, D> = PageContext<P & D> & { triggerEvent(name: string, detail?: object): void };
+interface WxIntersectionObserver {
+  relativeToViewport(margins?: { top?: number; bottom?: number }): WxIntersectionObserver;
+  observe(selector: string, callback: (result: { intersectionRatio: number }) => void): void;
+  disconnect(): void;
+}
+type ComponentContext<P, D> = PageContext<P & D> & {
+  triggerEvent(name: string, detail?: object): void;
+  createIntersectionObserver?(options?: { thresholds?: number[] }): WxIntersectionObserver;
+};
 type MiniProperty = { type: StringConstructor | BooleanConstructor | NumberConstructor | ObjectConstructor | ArrayConstructor; value?: unknown };
 declare function Component<P extends object, D extends object, M extends object>(options: {
   properties?: { [K in keyof P]-?: MiniProperty };
   data?: D;
-  lifetimes?: { attached?(): void; detached?(): void } & ThisType<ComponentContext<P, D> & M>;
+  lifetimes?: { attached?(): void; ready?(): void; detached?(): void } & ThisType<ComponentContext<P, D> & M>;
   pageLifetimes?: { show?(): void; hide?(): void } & ThisType<ComponentContext<P, D> & M>;
   observers?: Record<string, (...values: never[]) => void> & ThisType<ComponentContext<P, D> & M>;
   methods?: M & ThisType<ComponentContext<P, D> & M>;
@@ -60,13 +68,14 @@ interface WxInnerAudioContext {
 interface WxRecordSettings { authSetting: { 'scope.record'?: boolean; 'scope.writePhotosAlbum'?: boolean } }
 interface WxWindow { statusBarHeight?: number; windowWidth: number; platform?: string }
 type WxEnvVersion = 'develop' | 'trial' | 'release';
+type WxResponseHeaders = Record<string, string | string[]>;
 interface WxRequestOptions {
   url: string;
   method: 'GET' | 'POST' | 'PUT' | 'DELETE';
   header: Record<string, string>;
   data?: string;
   timeout: number;
-  success(result: { statusCode: number; data: unknown }): void;
+  success(result: { statusCode: number; data: unknown; header?: WxResponseHeaders }): void;
   fail(error: WxFailure): void;
 }
 interface WxUploadOptions {
@@ -76,7 +85,7 @@ interface WxUploadOptions {
   formData: Record<string, string>;
   header: Record<string, string>;
   timeout: number;
-  success(result: { statusCode: number; data: string }): void;
+  success(result: { statusCode: number; data: string; header?: WxResponseHeaders }): void;
   fail(error: WxFailure): void;
 }
 declare const wx: {
@@ -92,9 +101,9 @@ declare const wx: {
   getDeviceInfo?(): { platform: string };
   login(options: { timeout?: number; success(result: { code?: string }): void; fail(error: WxFailure): void }): void;
   request(options: WxRequestOptions): { abort(): void };
-  uploadFile(options: WxUploadOptions): { abort(): void };
+  uploadFile(options: WxUploadOptions): { abort(): void; onProgressUpdate?(listener: (result: { progress: number }) => void): void };
   downloadFile(options: { url: string; header: Record<string, string>; timeout: number;
-    success(result: { statusCode: number; tempFilePath?: string }): void; fail(error: WxFailure): void }): { abort(): void };
+    success(result: { statusCode: number; tempFilePath?: string; header?: WxResponseHeaders }): void; fail(error: WxFailure): void }): { abort(): void };
   getRandomValues?(options: { length: number; success(result: { randomValues: ArrayBuffer }): void; fail(error: WxFailure): void }): void;
   getWindowInfo?(): WxWindow;
   getSystemInfoSync(): WxWindow;
@@ -111,9 +120,9 @@ declare const wx: {
   showModal(options: { title: string; content?: string; confirmText?: string; cancelText?: string; confirmColor?: string;
     editable?: boolean; placeholderText?: string; showCancel?: boolean;
     success?: (res: { confirm: boolean; cancel: boolean; content?: string }) => void; fail?: (error: WxFailure) => void }): void;
-  chooseMedia?(options: { count: number; mediaType: ['image']; sourceType: ['album', 'camera'];
+  chooseMedia?(options: { count: number; mediaType: ['image']; sourceType: ['album', 'camera']; sizeType?: ['original'];
     success: (result: { tempFiles: WxTempImage[] }) => void; fail: (error: WxFailure) => void }): void;
-  chooseImage(options: { count: number; sourceType: ['album', 'camera'];
+  chooseImage(options: { count: number; sourceType: ['album', 'camera']; sizeType?: ['original'];
     success: (result: { tempFiles: { path: string; size: number }[] }) => void; fail: (error: WxFailure) => void }): void;
   saveImageToPhotosAlbum?(options: { filePath: string; success: () => void; fail: (error: WxFailure) => void }): void;
   previewImage(options: { urls: string[]; current?: string; showmenu?: boolean; fail?: (error: WxFailure) => void }): void;

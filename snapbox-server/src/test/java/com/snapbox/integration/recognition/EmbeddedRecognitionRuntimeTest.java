@@ -76,7 +76,7 @@ class EmbeddedRecognitionRuntimeTest {
     void runsEmbeddedLinuxOcrAndWhisper() throws Exception {
         var runtime = new EmbeddedRecognitionRuntime(dir.toString());
         assertNotNull(runtime.linuxLibraries(), "构建未加载 Linux 内置资源");
-        var engine = new LocalMediaText(runtime, "", "", "", "", "en");
+        var engine = new LocalMediaText(runtime, "", "", "", "", "en", 0);
         var image = new BufferedImage(850, 220, BufferedImage.TYPE_INT_RGB);
         var graphics = image.createGraphics();
         try {

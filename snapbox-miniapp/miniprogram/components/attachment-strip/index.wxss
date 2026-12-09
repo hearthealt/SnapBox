@@ -6,7 +6,7 @@
 .media-tile.media-voice { width:auto; min-height:44px; gap:4px; background:transparent; }
 .sb-button.voice-retry { min-height:44px; padding:0 14rpx; }
 .sb-button.remove-media { position:absolute; top:0; right:0; z-index:1; height:36px; width:36px; border-radius:14rpx; background:rgba(255,255,255,.94); }
-.media-status { position:absolute; bottom:4rpx; left:4rpx; padding:3rpx 8rpx; border-radius:8rpx; background:#202022; color:#fff; font-size:20rpx; pointer-events:none; }
+.media-status { position:absolute; bottom:4rpx; left:4rpx; padding:3rpx 8rpx; border-radius:8rpx; background:#202022; color:#fff; font-size:11px; pointer-events:none; }
 .media-voice .media-status { position:static; }
 .media-voice .sb-button.remove-media { position:static; width:44px; height:44px; }
 

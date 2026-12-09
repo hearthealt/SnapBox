@@ -3,6 +3,42 @@ const assert = require('node:assert/strict');
 const { load } = require('./load-miniapp.cjs');
 const { fixtureWx, fixtures, success, rejected, tick, SESSION_KEY } = require('./wx-fixture.cjs');
 
+test('接口诊断只打印路由模板、状态、耗时、请求编号，正式版关闭', async (t) => {
+  const ui = fixtureWx();
+  const seen = [];
+  t.mock.method(console, 'info', (message, entry) => seen.push({ message, entry }));
+  const { request, downloadFile, uploadFile } = await load('api/http.ts');
+  const origin = 'http://127.0.0.1:8080', token = 'a'.repeat(43);
+  const requestId = 'req_7aaaaaaa-0000-0000-0000-000000000001';
+  const response = { ...success('敏感正文').envelope, requestId };
+  wx.request = ({ success: done }) => {
+    done({ statusCode: 200, data: response, header: { 'X-Request-Id': '无效请求编号' } });
+    return { abort() {} };
+  };
+  wx.uploadFile = ({ success: done }) => {
+    done({ statusCode: 200, data: JSON.stringify(response) });
+    return { abort() {} };
+  };
+  wx.downloadFile = ({ success: done }) => {
+    done({ statusCode: 200, tempFilePath: 'wxfile://私有文件', header: { 'x-request-id': requestId } });
+    return { abort() {} };
+  };
+  await request(origin, '/api/v1/records/12345?keyword=敏感搜索词', {}, (value) => value, token);
+  await uploadFile(origin, '/api/v1/attachments/upload', token, 'wxfile://私有文件', 'file', {}, (value) => value);
+  await downloadFile(origin, '/api/v1/attachments/16368/content?variant=thumb', token);
+  assert.deepEqual(seen.map(({ entry: { durationMs, ...entry } }) => {
+    assert.ok(Number.isFinite(durationMs) && durationMs >= 0);
+    return entry;
+  }), [
+    { method: 'GET', route: '/api/v1/records/{id}', result: 200, requestId },
+    { method: 'UPLOAD', route: '/api/v1/attachments/upload', result: 200, requestId },
+    { method: 'DOWNLOAD', route: '/api/v1/attachments/{id}/content', result: 200, requestId },
+  ]);
+  ui.env = 'release';
+  await request(origin, '/api/v1/records', {}, (value) => value, token);
+  assert.equal(seen.length, 3);
+});
+
 test('开发版真机未配置局域网时，不索取微信 code', async () => {
   const ui = fixtureWx();
   const auth = await load('state/session.ts', true);

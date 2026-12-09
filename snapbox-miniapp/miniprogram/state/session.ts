@@ -120,7 +120,8 @@ async function verifyLogin(): Promise<VerifiedLogin> {
   const issued = await loginFromWechat(scope.origin);
   const credential = { ...scope, token: issued.token, expiresAt: issued.expiresAt, userId: issued.user.id };
   try {
-    const profile = await readAccount(scope.origin, issued.token);
+    // 新服务登录即返回完整的资料快照；旧版未更新时仍查资料，不能把老用户误判为首次登录。
+    const profile = issued.profileComplete === undefined ? await readAccount(scope.origin, issued.token) : issued.user;
     if (profile.id !== credential.userId) throw protocolError();
     const verified = { revision: before, account: { ...credential, profile } };
     assertLoginCurrent(verified);
@@ -262,8 +263,9 @@ export function requestForSession<T>(expectedRevision: number, path: string, opt
   return withSession(expectedRevision, (current) => request(current.origin, path, options, decode, current.token));
 }
 
-export function uploadForSession<T>(revision: number, filePath: string, fields: Record<string,string>, decode: (data: unknown)=>T): Promise<T> {
-  return withSession(revision, (current) => uploadFile(current.origin,'/api/v1/attachments/upload',current.token,filePath,'file',fields,decode));
+export function uploadForSession<T>(revision: number, filePath: string, fields: Record<string,string>, decode: (data: unknown)=>T,
+    onProgress?: (progress:number)=>void): Promise<T> {
+  return withSession(revision, (current) => uploadFile(current.origin,'/api/v1/attachments/upload',current.token,filePath,'file',fields,decode,onProgress));
 }
 
 export function restoreBackupForSession<T>(revision: number, filePath: string, decode: (data: unknown) => T): Promise<T> {

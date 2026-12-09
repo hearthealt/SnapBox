@@ -25,7 +25,9 @@
           bindkeyboardheightchange="keyboardChange" adjust-position="{{false}}" confirm-type="done" aria-label="昵称，可留空使用默认昵称" />
       </view>
       <text wx:if="{{error}}" class="login-error" role="alert">{{error}}</text>
-      <button size="mini" class="sb-button login-done {{saving ? 'is-saving' : ''}}" form-type="submit" disabled="{{saving}}" loading="{{saving}}" hover-class="pressed">{{saving ? '保存中' : '完成登录'}}</button>
+      <view class="login-actions">
+        <button size="mini" class="sb-button login-done {{saving ? 'is-saving' : ''}}" form-type="submit" disabled="{{saving}}" loading="{{saving}}" hover-class="pressed">{{saving ? '保存中' : '完成登录'}}</button>
+      </view>
     </form>
     <view wx:if="{{!saving && !keyboard}}" class="login-documents">
       <navigator url="/pages/settings/document?kind=terms" hover-class="pressed">用户协议</navigator>

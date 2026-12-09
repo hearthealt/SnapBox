@@ -3,7 +3,8 @@ import { editAccount, goLogin, openPage } from '../../platform/routes';
 import { PageView } from '../../state/page-view';
 import { clearOfflineLibrary } from '../../state/offline-cache';
 import type { RecoveryState } from '../../state/session';
-import { downloadForSession, offlineScope, sessionView, signOut } from '../../state/session';
+import { readMedia } from '../../state/media-read';
+import { offlineScope, sessionView, signOut } from '../../state/session';
 
 const view = new PageView();
 const menuItems = [
@@ -21,7 +22,7 @@ Page({
     view.show(this, ({ profile, revision, recovery }, visible) => {
       this.setData({ signedIn: Boolean(profile), nickname: profile?.nickname || '', recovery, avatar: '' });
       if (!visible || !profile?.avatarPath) return;
-      void downloadForSession(revision,profile.avatarPath).then((avatar) => {
+      void readMedia(revision,profile.avatarPath).then((avatar) => {
         if (view.visible(this) && sessionView().profile===profile) this.setData({ avatar });
       }).catch(() => { /* 读取失败时保留默认头像。 */ });
     });

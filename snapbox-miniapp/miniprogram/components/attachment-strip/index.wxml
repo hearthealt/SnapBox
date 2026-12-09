@@ -9,7 +9,7 @@
     <voice-clip wx:elif="{{item.local}}" path="{{item.local}}" duration-ms="{{item.durationMs}}" removable="{{removable}}" locked="{{locked}}" data-id="{{item.id}}" bind:remove="remove" />
     <button wx:else size="mini" class="sb-button voice-retry" data-id="{{item.id}}" bindtap="open" hover-class="pressed">加载语音</button>
     <text wx:if="{{imageMenu && preparing === item.id}}" class="media-status" role="status">加载原图</text>
-    <text wx:elif="{{item.state === 'uploading' || item.state === 'failed'}}" class="media-status">{{item.state === 'uploading' ? '上传中' : '待重试'}}</text>
+    <text wx:elif="{{item.state === 'uploading' || item.state === 'failed'}}" class="media-status">{{item.state === 'failed' ? '待重试' : item.progress === 100 ? '处理中' : item.progress > 0 ? '上传 ' + item.progress + '%' : '上传中'}}</text>
     <button wx:if="{{removable && (item.kind === 'image' || !item.local)}}" size="mini" class="sb-button remove-media {{locked ? 'is-disabled' : ''}}" data-id="{{item.id}}" catchtap="remove" disabled="{{locked}}" aria-label="移除附件" hover-class="pressed"><sb-icon name="close" size="25" /></button>
   </view>
 </view>

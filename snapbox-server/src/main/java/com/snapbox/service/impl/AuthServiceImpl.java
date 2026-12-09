@@ -2,6 +2,7 @@ package com.snapbox.service.impl;
 
 import com.snapbox.dto.AuthDtos;
 import com.snapbox.entity.UserAccount;
+import com.snapbox.entity.UserProfile;
 import com.snapbox.exception.ApiProblem;
 import com.snapbox.integration.wechat.WechatCodeExchange;
 import com.snapbox.mapper.AccountRemovalMapper;
@@ -52,11 +53,14 @@ public class AuthServiceImpl implements AuthService {
         var identity = verifyWechat(request);
         return accountTransaction.execute(status -> {
             users.upsertIdentity(identity.appId(), identity.openid(), now());
-            var scope = requireActive(users.activeByIdentity(identity.appId(), identity.openid()));
+            var row = users.profileByIdentity(identity.appId(), identity.openid());
+            if (row == null) throw ApiProblem.unauthorized();
             // 与账号锁同事务签发，注销不能插在建号与签发之间；提交后才返回令牌。
-            var issued = sessions.issue(scope.userId());
-            var user = new AuthDtos.Profile(Long.toString(scope.userId()), scope.nickname(), scope.zoneId(), null);
-            return new AuthDtos.Login(issued.token(), "Bearer", issued.expiresAt(), user);
+            var issued = sessions.issue(row.id());
+            // 登录直接返回当前资料；已保存的头像只下发鉴权路由，不下发磁盘路径。
+            var user = toProfile(row);
+            return new AuthDtos.Login(issued.token(), "Bearer", issued.expiresAt(), user,
+                user.avatarPath() != null && !user.nickname().isBlank());
         });
     }
 
@@ -74,7 +78,7 @@ public class AuthServiceImpl implements AuthService {
         long owner = scope.userId();
         return accountTransaction.execute(status -> {
             requireActive(users.lockActive(owner));
-            var verified = users.activeByIdentity(identity.appId(), identity.openid());
+            var verified = users.profileByIdentity(identity.appId(), identity.openid());
             if (verified == null || verified.id() != owner) throw ApiProblem.invalidInput("当前微信身份与待注销账号不一致");
             var previous = users.profile(owner);
             var eligible = now().plusMinutes(2);
@@ -98,6 +102,10 @@ public class AuthServiceImpl implements AuthService {
     public AuthDtos.Profile profile(AuthScope scope) {
         var row = users.profile(scope.userId());
         if (row == null) throw ApiProblem.unauthorized();
+        return toProfile(row);
+    }
+
+    private static AuthDtos.Profile toProfile(UserProfile row) {
         String path = row.avatarPath()==null?null:"/api/v1/user/profile/avatar";
         return new AuthDtos.Profile(Long.toString(row.id()),row.nickname(),row.zoneId(),path);
     }

@@ -41,7 +41,8 @@ Page({
       const changed = revisions.get(this) !== revision;
       revisions.set(this, revision);
       const library = offlineLibrary();
-      this.setData({ ...(changed ? initial : { ...emptyResults, loading: false, error: '', tagsLoading: false, offlineCopy: false }),
+      // 同一账号切回时先显示上一屏；服务端刷新完成再替换列表。
+      this.setData({ ...(changed ? initial : { loading: false, error: '', tagsLoading: false }),
         authenticated: Boolean(profile || library), recovery });
       if (visible) this.refreshPending();
       if (visible && (profile || library)) {
@@ -66,7 +67,7 @@ Page({
     tagLoads.delete(this);
     localPages.delete(this);
     this.closeFilter();
-    this.setData({ ...emptyResults, ...idleBatch, loading: false, error: '', tagsLoading: false, pending: [], pendingOpen: null });
+    this.setData({ ...idleBatch, loading: false, error: '', tagsLoading: false, pending: [], pendingOpen: null });
   },
   onUnload() {
     view.unload(this); cursors.delete(this); localPages.delete(this); revisions.delete(this); tagLoads.delete(this);

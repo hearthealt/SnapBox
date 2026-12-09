@@ -10,8 +10,9 @@ import { showImageMenu } from '../../platform/image-menu';
 import { backToInbox, editor, goLogin } from '../../platform/routes';
 import { requestReminderSubscription } from '../../platform/reminder-subscription';
 import { shareRecordText } from '../../platform/share';
-import { loadFilePreviews, openImage, readMedia, storedFiles } from '../../state/media-draft';
+import { loadFilePreviews, openImage, storedFiles } from '../../state/media-draft';
 import type { DraftFile } from '../../state/media-draft';
+import { readMedia } from '../../state/media-read';
 import { PageView } from '../../state/page-view';
 import { cachedDetail, forgetDetail, isReadingUnavailable, offlineLibrary, rememberDetail } from '../../state/offline-cache';
 import { isKnownOffline, pendingChange, queueRecordTrash } from '../../state/outbox';
@@ -22,7 +23,7 @@ const details=new WeakMap<object,TextDetail>();
 const imageMenus=new WeakMap<object,object>();
 const consentDraft=new WeakMap<object,{item:TextDetail;at:string;templateId:string}>();
 const reminderChecks=new WeakMap<object,{timer?:TimerId}>();
-interface RecognitionWatch {id:string;revision:number;signature:string;busy:boolean;timer?:TimerId;items:Recognition[]}
+interface RecognitionWatch {id:string;revision:number;signature:string;busy:boolean;polls:number;timer?:TimerId;items:Recognition[]}
 const recognitionWatches=new WeakMap<object,RecognitionWatch>();
 const textState: Record<TextStatus,string> = {NONE:'',PENDING:'等待处理',RUNNING:'处理中',READY:'',EMPTY:'未识别出文字',FAILED:'识别失败'};
 interface RecognitionRow extends Recognition {name:string;stateLabel:string;action:string}
@@ -120,7 +121,7 @@ Page({
     if(previous?.id===id&&previous.revision===revision&&previous.signature===signature)return;
     this.stopTextCheck();this.setData({textRows:[],textBusy:false,textError:false,textOpen:''});
     if(!files.length)return;
-    recognitionWatches.set(this,{id,revision,signature,busy:false,items:[]});
+    recognitionWatches.set(this,{id,revision,signature,busy:false,polls:0,items:[]});
     void this.checkText();
   },
   async checkText(attachmentId?:string){
@@ -136,6 +137,7 @@ Page({
       if(attachmentId){
         const result=await startRecognition(watch.revision,watch.id,attachmentId);
         if(!live())return;
+        watch.polls=0;
         watch.items=watch.items.map(item=>item.attachmentId===attachmentId?result:item);
       }else{
         const result=await listRecognitions(watch.revision,watch.id);
@@ -160,7 +162,11 @@ Page({
     finally{
       if(live()){
         watch.busy=false;this.setData({textBusy:false});
-        if(poll)watch.timer=setTimeout(()=>{if(live())void this.checkText();},3_000);
+        if(poll){
+          // 短任务尽快显示结果，长录音继续退避，避免一直高频查状态。
+          const check=watch.polls++;
+          watch.timer=setTimeout(()=>{if(live())void this.checkText();},check<3?750:check<7?1_500:3_000);
+        }
       }
     }
   },

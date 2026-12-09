@@ -830,6 +830,25 @@ test('收纳按账号时区分组，两页中的同一天只出现一次', async
   assert.equal(page2.groups[1].items[0].time, '23:59');
 });
 
+test('同账号返回收纳保留上一屏，回包后刷新，退出即清空', async () => {
+  const ui=fixtureWx(), auth=await load('state/session.ts');
+  await auth.signIn();
+  const inbox=await mount('pages/records/index');
+  ui.handle=(request,base)=>request.path==='/api/v1/records'?success({items:[summary],nextCursor:null}):base();
+  inbox.onShow(); await tick(); inbox.onHide();
+  let finish;
+  ui.handle=(request,base)=>request.path==='/api/v1/records'?new Promise(resolve=>{finish=resolve;}):base();
+  inbox.onShow(); await tick();
+  assert.equal(inbox.data.loading,true);
+  assert.deepEqual(inboxIds(inbox),[summary.id]);
+  finish(success({items:[{...summary,id:'104'}],nextCursor:null}));
+  await tick();
+  assert.deepEqual(inboxIds(inbox),['104']);
+  await auth.signOut();
+  assert.deepEqual(inboxIds(inbox),[]);
+  inbox.onUnload();
+});
+
 test('收纳列表原样带游标，追加去重，游标失效后从第一页开始', async () => {
   const ui = fixtureWx();
   const auth = await load('state/session.ts');
@@ -1028,7 +1047,7 @@ test('语音播放器显示时长，切页或播放结束后释放播放器', as
   assert.deepEqual(events, ['remove']);
 });
 
-test('详情主动触发 OCR 和转写，展示结果；隐藏后旧结果不落到页面', async () => {
+test('详情主动触发 OCR 和转写，快速显示结果；隐藏后旧结果不落到页面', async (t) => {
   const ui=fixtureWx(), auth=await load('state/session.ts');
   const sheet=await mount('pages/records/detail');
   const path=`/api/v1/records/${common.id}`;
@@ -1050,11 +1069,15 @@ test('详情主动触发 OCR 和转写，展示结果；隐藏后旧结果不落
   };
   const tap=id=>({currentTarget:{dataset:{id}}});
   await auth.signIn();sheet.onLoad({id:common.id});sheet.onShow();await tick();
+  t.mock.timers.enable({apis:['setTimeout']});
   try {
     assert.deepEqual(sheet.data.textRows.map(r=>r.action),['提取文字','重试']);
     assert.equal(ui.calls.filter(r=>r.path.includes('/recognitions')&&r.method==='POST').length,0);
     await sheet.requestText(tap(image));assert.equal(sheet.data.textRows[0].status,'PENDING');
-    imageStatus='READY';await sheet.reloadText();
+    imageStatus='READY';t.mock.timers.tick(749);await tick();
+    assert.equal(sheet.data.textRows[0].status,'PENDING');
+    t.mock.timers.tick(1);await tick();
+    assert.equal(sheet.data.textRows[0].status,'READY');
     sheet.toggleText(tap(image));assert.equal(sheet.data.textOpen,image);
     sheet.copyTextResult(tap(image));assert.equal(ui.copy,'图片识别文字');
     await sheet.requestText(tap(voice));

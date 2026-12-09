@@ -1,5 +1,6 @@
 import { isInstant, isServerId } from './fields';
 import { objectOf, protocolError, request, uploadAvatar } from './http';
+import { startNetworkTiming } from './timing';
 
 export interface Profile {
   readonly id: string;
@@ -9,7 +10,7 @@ export interface Profile {
 }
 export interface ProfileChange { nickname?: string; avatarFile?: string; zoneId?: string }
 const PROFILE = '/api/v1/user/profile';
-interface LoginReply { token: string; expiresAt: number; user: Profile }
+interface LoginReply { token: string; expiresAt: number; user: Profile; profileComplete?: boolean }
 
 function readProfile(value: unknown): Profile {
   const { id, nickname, zoneId, avatarPath } = objectOf(value);
@@ -23,19 +24,26 @@ export function isSessionToken(value: unknown): value is string {
 }
 
 function loginReply(value: unknown): LoginReply {
-  const { token, tokenType, expiresAt, user } = objectOf(value);
+  const { token, tokenType, expiresAt, user, profileComplete } = objectOf(value);
   if (tokenType !== 'Bearer' || !isSessionToken(token)
-      || !isInstant(expiresAt) || Date.parse(expiresAt) <= Date.now()) throw protocolError();
-  return { token, expiresAt: Date.parse(expiresAt), user: readProfile(user) };
+      || !isInstant(expiresAt) || Date.parse(expiresAt) <= Date.now()
+      || (profileComplete !== undefined && typeof profileComplete !== 'boolean')) throw protocolError();
+  return { token, expiresAt: Date.parse(expiresAt), user: readProfile(user), profileComplete };
 }
 
 export function wechatCode(): Promise<string> {
   return new Promise((resolve, reject) => {
-    const fail = () => reject(new Error('微信未能登录，请重试'));
+    const endTiming = startNetworkTiming('wx.login');
+    const fail = () => {
+      endTiming?.('network-error');
+      reject(new Error('微信未能登录，请重试'));
+    };
     try {
       wx.login({ timeout: 10_000, success: ({ code }) => {
-        if (typeof code === 'string' && /^[A-Za-z0-9_-]{1,128}$/.test(code)) resolve(code);
-        else fail();
+        if (typeof code === 'string' && /^[A-Za-z0-9_-]{1,128}$/.test(code)) {
+          endTiming?.('ok');
+          resolve(code);
+        } else fail();
       }, fail });
     } catch { fail(); }
   });

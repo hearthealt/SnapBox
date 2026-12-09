@@ -66,7 +66,7 @@ class OpenApiContractTest {
     }
 
     // 同一方法的 JSON 与 multipart 两种映射在 OpenAPI 中属于同一操作。
-    private static Set<String> controllerOperations() {
+    static Set<String> controllerOperations() {
         var routes = new TreeSet<String>();
         for (var controller : List.of(HealthController.class, AuthController.class, RecordController.class,
                 AttachmentController.class, RecognitionController.class, OrganizationController.class, BackupController.class)) {

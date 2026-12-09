@@ -53,6 +53,7 @@ import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.boot.test.mock.mockito.MockBean;
 import org.springframework.boot.test.mock.mockito.SpyBean;
 import org.springframework.context.ApplicationContext;
@@ -72,13 +73,15 @@ import org.springframework.test.web.servlet.MvcResult;
 import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 
-@SpringBootTest(properties = {"server.address=127.0.0.1", "snapbox.wechat-reminders.enabled=false"})
+@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
+    properties = {"server.address=127.0.0.1", "snapbox.wechat-reminders.enabled=false"})
 @AutoConfigureMockMvc
 @ActiveProfiles("local")
 @EnabledIfEnvironmentVariable(named = "SNAPBOX_IT_DB_URL", matches = "jdbc:mysql://127\\.0\\.0\\.1:[0-9]+/snapbox_it_[a-f0-9]+")
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 class TextApiMySqlTest {
     private static final String RECORDS = "/api/v1/records";
+    @LocalServerPort int port;
     @Autowired MockMvc mvc;
     @Autowired ObjectMapper json;
     @Autowired JdbcTemplate jdbc;
@@ -136,6 +139,18 @@ class TextApiMySqlTest {
     @Test
     void healthProbeReadsTheCompleteSchema() throws Exception {
         mvc.perform(get("/healthz")).andExpect(status().isOk()).andExpect(jsonPath("$.status").value("UP"));
+    }
+
+    @Test
+    void everyDocumentedOperationWorksOverHttp() throws Exception {
+        var owner = new WechatCodeExchange.Identity("snapbox-local", "fixture-http-owner");
+        doReturn(owner).when(wechatLogin).exchange("http-owner");
+        doReturn(owner).when(wechatLogin).exchange("http-owner-proof");
+        doReturn(new WechatCodeExchange.Identity("snapbox-local", "fixture-http-restore"))
+            .when(wechatLogin).exchange("http-restore");
+        when(mediaText.available("image")).thenReturn(true);
+        when(mediaText.read(eq("image"), any())).thenReturn("合成 OCR 结果");
+        new ApiHttpSmoke(port, json).verify();
     }
 
     @Test
