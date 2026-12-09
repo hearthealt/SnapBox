@@ -151,6 +151,9 @@ if $prepare_only; then exit 0; fi
     -map 0:a:0 -ar 16000 -ac 1 -c:a libmp3lame "$scratch/sample.mp3"
 (
     cd -- "$backend"
+    # 外层保持 C locale 供 readelf/ldd 解析；Maven 和测试 JVM 需要 UTF-8 处理中文路径。
+    export LC_ALL=C.UTF-8
+    [[ $(locale charmap) == UTF-8 ]] || fail 'Maven 构建需要 C.UTF-8 locale'
     export SNAPBOX_IT_BUNDLED_VOICE_FIXTURE="$scratch/sample.mp3"
     "$maven" -B "$@" -Pbundle-recognition -Drecognition.platform=linux-x64 -Drecognition.output=bundled-linux-x64 package
 )
