@@ -1,7 +1,8 @@
-import { restoreSession } from './state/session';
 import { clearShareCache } from './platform/share';
+import { hideOutbox, showOutbox } from './state/outbox';
 
 App({
   onLaunch() { clearShareCache(); },
-  onShow() { void restoreSession(); },
+  onShow() { showOutbox(); },
+  onHide() { hideOutbox(); },
 });

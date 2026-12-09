@@ -4,7 +4,7 @@
 
 ## 本机运行
 
-1. 准备 Java 21、Maven 3.9.x、MySQL 8。全新库执行 [首版全量 SQL](database/snapbox-v1.sql)，已有首版库直接沿用，不重跑建表。
+1. 准备 Java 21、Maven 3.9.x、MySQL 8。全新库执行 [首版全量 SQL](database/snapbox-v1.sql)，已有首版库按[升级说明](database/README.md)增量补齐 `sb_attachment`，不重跑建表。
 2. 若尚无 `snapbox-server/.env`，复制 `.env.example` 后填自己的配置：
 
    | 配置 | 用途 |
@@ -15,11 +15,13 @@
    | `SNAPBOX_WECHAT_APP_ID` / `SNAPBOX_WECHAT_APP_SECRET` | 相同小程序的真实登录凭据；只在服务端设置 |
    | `SNAPBOX_CURSOR_SECRET` | `test`/`prod` 用 32–64 随机字节的标准 Base64 字符串；本机可用临时密钥 |
    | `SNAPBOX_MEDIA_DIR` | 私有文件目录；留空默认 `snapbox-server/media-data/` |
+   | `SNAPBOX_OCR_EXECUTABLE` | 可选覆盖；默认用 `recognition-runtime/windows-x64/tesseract/tesseract.exe` 及同目录的中英文语言包 |
+   | `SNAPBOX_FFMPEG_EXECUTABLE` / `SNAPBOX_WHISPER_EXECUTABLE` / `SNAPBOX_WHISPER_MODEL` | 可选覆盖；默认由下载脚本生成 `recognition-runtime/paths.properties`，不必填绝对路径，见[目录说明](recognition-runtime/README.md) |
    | `SNAPBOX_WECHAT_REMINDERS_ENABLED` / `SNAPBOX_WECHAT_REMINDER_TEMPLATE_ID` / `SNAPBOX_WECHAT_REMINDER_TARGET_STATE` | 可选微信提醒；默认关闭，按[提醒专项](../docs/08-提醒与微信订阅消息.md)配置 |
 
    `.env` 每行 `KEY=value`，不加 `export` 或引号。已有文件不要覆盖。环境变量可以覆盖 `.env`，改完重启；生产部署中凭据不随源码或小程序发布。
 3. **OpenIDEA/IDEA** 直接运行 `src/main/java/com/snapbox/SnapBoxApplication.java`。工作目录用 SnapBox 根目录或 `snapbox-server/`，应用会各自尝试 `./snapbox-server/.env` 和 `./.env`，二者都有时 `./.env` 优先。
-4. 启动后检查 `GET /healthz`（默认 `http://127.0.0.1:8080/healthz`）。返回 `{"status":"UP"}` 表示可读取当前 9 张核心业务表；不代表微信换码或通知已通过真机验证。若要局域网真机调试，只在本机 `.env` 改为 WLAN IPv4 并重启，用该 IP 替代 `127.0.0.1`。如果 OpenIDEA 启动配置另外设置了 `SNAPBOX_SERVER_ADDRESS`，环境变量会覆盖 `.env`。
+4. 启动后检查 `GET /healthz`（默认 `http://127.0.0.1:8080/healthz`）。返回 `{"status":"UP"}` 表示可读取当前 9 张核心业务表及 V2 识别字段；不代表微信换码或通知已通过真机验证。若要局域网真机调试，只在本机 `.env` 改为 WLAN IPv4 并重启，用该 IP 替代 `127.0.0.1`。如果 OpenIDEA 启动配置另外设置了 `SNAPBOX_SERVER_ADDRESS`，环境变量会覆盖 `.env`。
 
 也可在 `snapbox-server/` 运行：
 
@@ -41,7 +43,8 @@ src/main/java/com/snapbox/
   entity/              # 数据库行与入库参数
   dto/                 # 对外请求与响应
   security/            # Bearer 会话、令牌与账号范围
-  integration/wechat/  # 微信换码、订阅消息和配置
+  integration/wechat/      # 微信换码、订阅消息和配置
+  integration/recognition/ # Tesseract、FFmpeg 与 whisper.cpp 本机执行适配
   storage/             # 私有文件及相对路径
   config/              # Web 拦截、请求限制和错误定位
 src/main/resources/application.yml  # 环境与应用配置
@@ -49,7 +52,7 @@ src/test/                           # 合成数据和接口、数据库回归
 database/snapbox-v1.sql               # 首版空库结构
 ```
 
-服务端根据会话决定记录归属，不信任客户端指定的账号。图片和语音先暂存再随记录事务绑定；数据库只存文件相对路径。`/api/v1` 接口的 `X-Request-Id` 可用于定位后台日志，但不要发送真实换码凭证、令牌、OpenID 或原始上游响应。
+服务端根据会话决定记录归属，不信任客户端指定的账号。图片和语音先暂存再随记录事务绑定；数据库保存媒体相对路径，并在附件行里保存 OCR/转写状态及派生文本。`/api/v1` 接口的 `X-Request-Id` 可用于定位后台日志，但不要发送真实换码凭证、令牌、OpenID 或原始上游响应。
 
 ## 常见排查
 
@@ -62,4 +65,5 @@ database/snapbox-v1.sql               # 首版空库结构
 
 - `mvn verify` 验证 API 路由、规则、签名游标、微信适配器等；不自动请求真实微信。
 - 要运行真实 MySQL 集成测试，提供 `SNAPBOX_IT_DB_URL=jdbc:mysql://127.0.0.1:<端口>/snapbox_it_<十六进制>`（不附加连接参数）、`SNAPBOX_IT_DB_USER`、`SNAPBOX_IT_DB_PASSWORD`。测试只在全新空库加载 `database/snapbox-v1.sql`，不允许连接业务库；登录和微信送达走测试替身。测试只创建合成内容，数据库和附件均与业务环境隔离。
+- 本机引擎测试：给 `SNAPBOX_IT_OCR_EXECUTABLE` 指定 Tesseract 路径，`mvn verify` 会用生成的图片实际识别。语音真实引擎测试需 FFmpeg、whisper-cli、多语言模型和合成/公开 MP3，详见[识别专项](../docs/06-内容识别与搜索.md#5-附件识别和本机引擎)。
 - `/healthz`、应用日志与数据库/文件备份必须纳入部署检查。发布前的真机与环境核对见[发布运维](../docs/11-开发测试与发布运维.md)。

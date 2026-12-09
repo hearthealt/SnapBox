@@ -12,7 +12,7 @@ declare function clearTimeout(timer: number): void;
 
 interface PageContext<D> { data: D; setData(values: Partial<D>, callback?: () => void): void }
 declare function Page<D extends object, M extends object>(options: { data: D } & M & ThisType<PageContext<D> & M>): void;
-declare function App(options: { onLaunch?(): void; onShow?(): void }): void;
+declare function App(options: { onLaunch?(): void; onShow?(): void; onHide?(): void }): void;
 type ComponentContext<P, D> = PageContext<P & D> & { triggerEvent(name: string, detail?: object): void };
 type MiniProperty = { type: StringConstructor | BooleanConstructor | NumberConstructor | ObjectConstructor | ArrayConstructor; value?: unknown };
 declare function Component<P extends object, D extends object, M extends object>(options: {
@@ -29,6 +29,9 @@ interface WxFileSystem {
   mkdirSync(path: string, recursive?: boolean): void;
   copyFileSync(source: string, destination: string): void;
   writeFileSync(path: string, data: string, encoding: 'utf8'): void;
+  readFileSync(path: string, encoding: 'utf8'): string;
+  renameSync(from: string, to: string): void;
+  statSync(path: string): { size: number };
   readdirSync(path: string): string[];
   unlinkSync(path: string): void;
 }
@@ -78,6 +81,8 @@ declare const wx: {
   getAccountInfoSync(): { miniProgram: { appId: string; envVersion: WxEnvVersion } };
   requestSubscribeMessage?(options: { tmplIds: string[];
     success(result: Record<string, string | undefined>): void; fail(error: WxFailure): void }): void;
+  getNetworkType?(options: {success(result: {networkType: string}): void; fail?(error: WxFailure): void}): void;
+  onNetworkStatusChange?(listener: (result: {isConnected: boolean; networkType: string}) => void): void;
   getDeviceInfo?(): { platform: string };
   login(options: { timeout?: number; success(result: { code?: string }): void; fail(error: WxFailure): void }): void;
   request(options: WxRequestOptions): { abort(): void };

@@ -3,33 +3,39 @@ import { TYPES } from '../../model/record';
 import type { ContentType } from '../../model/record';
 import { ask, choosePhotos, notify, showError } from '../../platform/actions';
 import { backToInbox, goLogin } from '../../platform/routes';
+import { discardVoice, startVoice, stopVoice } from '../../platform/voice';
+import type { VoiceState } from '../../platform/voice';
 import { PageView } from '../../state/page-view';
-import { sessionView } from '../../state/session';
+import { offlineScope, sessionView } from '../../state/session';
+import { saveNew } from '../../state/save-new';
 import { loadFilePreviews, mediaDraft, openImage, readMedia, resetMediaDraft, storedFiles } from '../../state/media-draft';
 import type { DraftFile } from '../../state/media-draft';
 import { resetTextSave, sameTextSave, textSaveFor } from '../../state/text-save';
 
 const view=new PageView();
-const revisions=new WeakMap<object,number>();
-const emptyDraft={title:'',content:'',note:'',canSave:false,dirty:false,busy:false,retry:false,selecting:false,
+const accounts=new WeakMap<object,{revision:number;owner?:string;verified:boolean}>();
+const emptyDraft={title:'',content:'',note:'',canSave:false,dirty:false,busy:false,retry:false,selecting:false,voiceState:'idle' as VoiceState,
   files:[] as DraftFile[],tagIds:[] as string[],typeIndex:0};
 const typeNames=['自动识别',...TYPES.map(t=>t.label)];
 
 Page({
-  data:{...emptyDraft,authenticated:false,editingExisting:false,id:'',version:0,loaded:false,error:'',
+  data:{...emptyDraft,canEdit:false,editingExisting:false,id:'',version:0,loaded:false,error:'',
     tags:[] as {id:string;name:string;selected:boolean}[],typeNames},
   onLoad(query:{id?:string}) {this.setData({id:query.id||'',editingExisting:Boolean(query.id)});},
   onShow(){
     view.show(this,(account,visible)=>{
-      const changed=revisions.get(this)!==account.revision;
-      revisions.set(this,account.revision);
-      if(changed){resetTextSave(this);resetMediaDraft(this);if(this.data.dirty)wx.disableAlertBeforeUnload?.({complete:()=>{}});}
-      this.setData({authenticated:Boolean(account.profile),...(changed?{...emptyDraft,version:0,error:'',loaded:false,tags:[]}:{})});
-      if(visible&&account.profile&&!this.data.loaded) void this.load();
+      const previous=accounts.get(this), owner=offlineScope()?.userId, verified=Boolean(account.profile);
+      const changed=previous?.revision!==account.revision||previous?.owner!==owner;
+      const restored=previous&&!previous.verified&&verified&&previous.owner===owner&&previous.revision+1===account.revision;
+      accounts.set(this,{revision:account.revision,owner,verified});
+      if(changed&&!restored){resetTextSave(this);resetMediaDraft(this);discardVoice();if(this.data.dirty)wx.disableAlertBeforeUnload?.({complete:()=>{}});}
+      this.setData({canEdit:this.data.editingExisting?verified:Boolean(owner),
+        ...(changed&&!restored?{...emptyDraft,version:0,error:'',loaded:false,tags:[]}:{})});
+      if(visible&&verified&&!this.data.loaded) void this.load();
     });
   },
-  onHide(){view.hide(this);},
-  onUnload(){view.unload(this);resetTextSave(this);resetMediaDraft(this);revisions.delete(this);},
+  onHide(){view.hide(this);discardVoice();this.setData({voiceState:'idle'});},
+  onUnload(){view.unload(this);discardVoice();resetTextSave(this);resetMediaDraft(this);accounts.delete(this);},
   async load(){
     const {profile,revision}=sessionView();
     if(!profile)return;
@@ -46,7 +52,7 @@ Page({
     } catch(error){if(live())this.setData({error:error instanceof Error?error.message:'加载失败'});}
   },
   updateDraft(patch:Partial<typeof emptyDraft>){
-    if(this.data.busy||this.data.retry||!this.data.authenticated||(this.data.editingExisting&&!this.data.version))return;
+    if(this.data.busy||this.data.retry||!this.data.canEdit||(this.data.editingExisting&&!this.data.version))return;
     if(!this.data.dirty)wx.enableAlertBeforeUnload?.({message:'还没保存。离开后将丢失本次草稿。'});
     const draft={...this.data,...patch};
     this.setData({...patch,canSave:Boolean(draft.content.trim()||draft.files.length),dirty:true});
@@ -63,14 +69,26 @@ Page({
     this.updateDraft({tagIds});this.setData({tags:this.data.tags.map(t=>({...t,selected:tagIds.includes(t.id)}))});
   },
   async chooseImages(){
-    if(this.data.busy||this.data.retry||this.data.selecting)return;
-    const {revision}=sessionView();this.setData({selecting:true});
+    if(this.data.busy||this.data.retry||this.data.selecting||this.data.voiceState!=='idle')return;
+    const attempt=textSaveFor(this);this.setData({selecting:true});
     try{
       const photos=await choosePhotos(9-this.data.files.filter(f=>f.kind==='image').length);
-      if(revisions.get(this)===revision&&revision===sessionView().revision&&photos.length) this.updateDraft({files:[...this.data.files,
+      if(sameTextSave(this,attempt)&&photos.length) this.updateDraft({files:[...this.data.files,
         ...photos.map(f=>({id:f.id,kind:'image' as const,local:f.path,durationMs:0}))]});
     }catch(error){if(view.visible(this))showError(error);}
-    finally{if(revisions.get(this)===revision)this.setData({selecting:false});}
+    finally{if(sameTextSave(this,attempt))this.setData({selecting:false});}
+  },
+  async captureVoice(){
+    if(!this.data.canEdit||this.data.busy||this.data.retry||this.data.selecting)return;
+    if(this.data.voiceState==='recording'){stopVoice();return;}
+    if(this.data.voiceState!=='idle')return;
+    if(this.data.files.some(f=>f.kind==='voice')){notify('移除原语音后可重新录制');return;}
+    const attempt=textSaveFor(this);
+    await startVoice((voiceState,clip)=>{
+      if(!sameTextSave(this,attempt))return;
+      this.setData({voiceState});
+      if(clip)this.updateDraft({files:[...this.data.files,{id:clip.id,kind:'voice',local:clip.path,durationMs:clip.durationMs}]});
+    });
   },
   async openMedia(event:MiniEvent<{id:string}>){
     const file=this.data.files.find(f=>f.id===event.detail.id); if(!file)return;
@@ -87,22 +105,27 @@ Page({
   },
   async save(){
     const account=sessionView();
-    if(!account.profile||this.data.busy||this.data.selecting||!this.data.canSave||(this.data.editingExisting&&!this.data.version))return;
-    const attempt=textSaveFor(this),{title,content,note,tagIds,typeIndex,id,version}=this.data;
+    if(!this.data.canEdit||this.data.busy||this.data.selecting||this.data.voiceState!=='idle'||!this.data.canSave
+      ||(this.data.editingExisting&&(!this.data.version||!account.profile)))return;
+    const attempt=textSaveFor(this),{title,content,note,tagIds,typeIndex,id,version,files}=this.data;
+    const current=()=>sameTextSave(this,attempt);
     this.setData({busy:true});
     try{
-      const attachmentIds=await mediaDraft(this).prepare(account.revision,this.data.files,(mediaId,state)=>{
-        if(sameTextSave(this,attempt))this.setData({files:this.data.files.map(f=>f.id===mediaId?{...f,state}:f)});
+      const upload=()=>mediaDraft(this).prepare(account.revision,files,(mediaId,state)=>{
+        if(current())this.setData({files:this.data.files.map(f=>f.id===mediaId?{...f,state}:f)});
       });
-      if(!sameTextSave(this,attempt))return;
-      const body={content,title,note,tagIds,attachmentIds,sourceType:attachmentIds.length?2 as const:0 as const,
+      const body={content,title,note,tagIds,sourceType:files.length?2 as const:0 as const,
         ...(typeIndex?{contentType:(typeIndex-1) as ContentType}:{})};
-      if(id)await editRecord(account.revision,id,version,body);
-      else await attempt.submit(account.revision,body);
+      let result:'online'|'offline'='online';
+      if(id){
+        const attachmentIds=await upload();
+        if(!current())return;
+        await editRecord(account.revision,id,version,{...body,attachmentIds});
+      } else result=await saveNew(attempt,body,files,upload,current);
       if(!sameTextSave(this,attempt))return;
       resetMediaDraft(this);
       this.setData(emptyDraft);
-      const done=()=>{if(view.visible(this)&&sameTextSave(this,attempt)){notify('已保存',true);backToInbox();}};
+      const done=()=>{if(view.visible(this)&&sameTextSave(this,attempt)){notify(result==='offline'?'已存本机，待同步':'已保存',true);backToInbox();}};
       if(wx.disableAlertBeforeUnload)wx.disableAlertBeforeUnload({complete:done});else done();
     } catch(error){if(sameTextSave(this,attempt)){this.setData({retry:attempt.canRetry()});if(view.visible(this))showError(error);}}
     finally{if(sameTextSave(this,attempt))this.setData({busy:false});}

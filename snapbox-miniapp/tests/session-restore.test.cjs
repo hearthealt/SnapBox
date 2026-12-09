@@ -52,6 +52,7 @@ test('重开小程序自动验证会话、展示已保存资料；短暂断网�
   offline = true;
   app.onLaunch();
   app.onShow();
+  await Promise.resolve(); // 等平台返回当前网络类型；登录验证仍未结束。
   for (const page of [mine, home, inbox]) page.onShow();
   assert.equal(mine.data.recovery, 'checking');
   assert.equal(mine.data.signedIn, false);

@@ -1,4 +1,6 @@
 import { ApiError } from '../../api/http';
+import { listRecognitions, startRecognition } from '../../api/recognition';
+import type { Recognition, TextStatus } from '../../api/recognition';
 import { changeRecord, listTags, readRecord, trashRecord } from '../../api/records';
 import type { TextDetail, WechatReminderStatus } from '../../api/records';
 import { friendlyTime, STATUS, TYPES } from '../../model/record';
@@ -15,6 +17,10 @@ const view=new PageView();
 const details=new WeakMap<object,TextDetail>();
 const consentDraft=new WeakMap<object,{item:TextDetail;at:string;templateId:string}>();
 const reminderChecks=new WeakMap<object,{timer?:TimerId}>();
+interface RecognitionWatch {id:string;revision:number;signature:string;busy:boolean;timer?:TimerId;items:Recognition[]}
+const recognitionWatches=new WeakMap<object,RecognitionWatch>();
+const textState: Record<TextStatus,string> = {NONE:'',PENDING:'等待处理',RUNNING:'处理中',READY:'',EMPTY:'未识别出文字',FAILED:'识别失败'};
+interface RecognitionRow extends Recognition {name:string;stateLabel:string;action:string}
 const REMINDER_CHECK_INTERVAL=6_000;
 const REMINDER_CHECK_WINDOW=3*60_000;
 const MAX_TIMER_DELAY=2_147_483_647;
@@ -24,17 +30,18 @@ const isWaiting=(status?:WechatReminderStatus)=>status==='PENDING'||status==='SE
 const label:Record<string,string>={url:'链接',phone:'电话',address:'地址',date:'日期',amount:'金额'};
 const empty={record:null as (TextDetail&{icon:string;timestamp:string;statusLabel:string;reminderLabel:string;wechatLabel:string;wechatAvailable:boolean;attachmentLayout:'gallery'|'cover'})|null,
   files:[] as DraftFile[],labels:[] as string[],recognized:[] as {key:string;value:string;label:string}[],
-  loading:false,error:'',retry:false,working:false,reminderForm:false,reminderMounted:false};
+  loading:false,error:'',retry:false,working:false,reminderForm:false,reminderMounted:false,
+  textRows:[] as RecognitionRow[],textBusy:false,textError:false,textOpen:''};
 
 Page({
   data:{...empty,id:'',authenticated:false},
   onLoad(query:{id?:string}){this.setData({id:query.id||''});},
   onShow(){view.show(this,({profile},visible)=>{
-    this.stopReminderCheck();details.delete(this);consentDraft.delete(this);this.setData({...empty,authenticated:Boolean(profile)});
+    this.stopReminderCheck();this.stopTextCheck();details.delete(this);consentDraft.delete(this);this.setData({...empty,authenticated:Boolean(profile)});
     if(visible&&profile)void this.refresh();
   });},
-  onHide(){view.hide(this);this.stopReminderCheck();details.delete(this);consentDraft.delete(this);this.setData(empty);},
-  onUnload(){view.unload(this);this.stopReminderCheck();details.delete(this);consentDraft.delete(this);},
+  onHide(){view.hide(this);this.stopReminderCheck();this.stopTextCheck();details.delete(this);consentDraft.delete(this);this.setData(empty);},
+  onUnload(){view.unload(this);this.stopReminderCheck();this.stopTextCheck();details.delete(this);consentDraft.delete(this);},
   async onPullDownRefresh(){
     try{if(!this.data.loading&&!this.data.working&&!this.data.reminderMounted)await this.refresh();}
     finally{wx.stopPullDownRefresh();}
@@ -42,7 +49,9 @@ Page({
   async refresh(){
     const {profile,revision}=sessionView();if(!profile||!view.visible(this))return;
     this.stopReminderCheck();
-    const live=view.latest(this);this.setData({loading:true,error:'',retry:false});
+    this.stopTextCheck();
+    const live=view.latest(this);
+    this.setData({loading:true,error:'',retry:false,textRows:[],textBusy:false,textError:false,textOpen:''});
     try{
       const item=await readRecord(revision,this.data.id);
       if(live())this.showRecord(item,revision,live);
@@ -64,10 +73,80 @@ Page({
       wechatLabel:item.remindAt&&item.wechatReminderStatus?deliveryLabel[item.wechatReminderStatus]:'',
       wechatAvailable:Boolean(item.wechatReminderTemplateId)&&typeof wx.requestSubscribeMessage==='function'},files,
       recognized:Object.entries(item.recognized).filter(([k,v])=>label[k]&&v).map(([key,value])=>({key,value,label:label[key]}))});
+    this.watchText(item.id,revision,files);
     if(item.tagIds.length)void listTags(revision).then(tags=>{
       if(live())this.setData({labels:tags.filter(t=>item.tagIds.includes(t.id)).map(t=>t.name)});
     }).catch(()=>{});else this.setData({labels:[]});
     loadFilePreviews(revision,files,(id,local)=>{if(live())this.setData({files:this.data.files.map(f=>f.id===id?{...f,local}:f)});});
+  },
+  // OCR/转写轮询与提醒的读写互不抢占；隐藏页面、附件变动或切换账号后丢弃旧响应。
+  stopTextCheck(){
+    const watch=recognitionWatches.get(this);
+    if(watch?.timer!==undefined)clearTimeout(watch.timer);
+    recognitionWatches.delete(this);
+  },
+  watchText(id:string,revision:number,files:DraftFile[]){
+    const signature=files.map(f=>f.id).join(',');
+    const previous=recognitionWatches.get(this);
+    if(previous?.id===id&&previous.revision===revision&&previous.signature===signature)return;
+    this.stopTextCheck();this.setData({textRows:[],textBusy:false,textError:false,textOpen:''});
+    if(!files.length)return;
+    recognitionWatches.set(this,{id,revision,signature,busy:false,items:[]});
+    void this.checkText();
+  },
+  async checkText(attachmentId?:string){
+    const watch=recognitionWatches.get(this);
+    if(!watch||watch.busy||!view.visible(this))return;
+    const live=()=>recognitionWatches.get(this)===watch&&view.visible(this)&&sessionView().revision===watch.revision;
+    if(!live())return;
+    if(watch.timer!==undefined){clearTimeout(watch.timer);watch.timer=undefined;}
+    watch.busy=true;
+    this.setData({textBusy:true,textError:false});
+    let poll=false;
+    try{
+      if(attachmentId){
+        const result=await startRecognition(watch.revision,watch.id,attachmentId);
+        if(!live())return;
+        watch.items=watch.items.map(item=>item.attachmentId===attachmentId?result:item);
+      }else{
+        const result=await listRecognitions(watch.revision,watch.id);
+        if(!live())return;
+        watch.items=result;
+      }
+      let imageNumber=0;
+      const totalImages=this.data.files.filter(f=>f.kind==='image').length;
+      const textRows:RecognitionRow[]=[];
+      for(const file of this.data.files){
+        if(file.kind==='image')imageNumber++;
+        const item=watch.items.find(entry=>entry.attachmentId===file.id&&entry.kind===file.kind);
+        if(!item)continue;
+        const restart=item.status==='FAILED'||item.status==='EMPTY';
+        const action=item.available?(restart?'重试':item.status==='NONE'?(item.kind==='image'?'提取文字':'转写'):''):'';
+        textRows.push({...item,name:item.kind==='voice'?'录音':totalImages>1?`图片 ${imageNumber}`:'图片',action,
+          stateLabel:item.status!=='READY'&&!item.available?'未配置':textState[item.status]});
+      }
+      this.setData({textRows,textOpen:textRows.some(row=>row.attachmentId===this.data.textOpen&&row.text)?this.data.textOpen:''});
+      poll=textRows.some(row=>row.available&&(row.status==='PENDING'||row.status==='RUNNING'));
+    }catch(error){if(live()){this.setData({textError:true});if(attachmentId)showError(error);}}
+    finally{
+      if(live()){
+        watch.busy=false;this.setData({textBusy:false});
+        if(poll)watch.timer=setTimeout(()=>{if(live())void this.checkText();},3_000);
+      }
+    }
+  },
+  reloadText(){return this.checkText();},
+  requestText(event:MiniEvent){
+    const row=this.data.textRows.find(r=>r.attachmentId===event.currentTarget.dataset.id);
+    if(row?.action&&!this.data.loading&&!this.data.working)return this.checkText(row.attachmentId);
+  },
+  toggleText(event:MiniEvent){
+    const row=this.data.textRows.find(r=>r.attachmentId===event.currentTarget.dataset.id);
+    if(row?.text)this.setData({textOpen:this.data.textOpen===row.attachmentId?'':row.attachmentId});
+  },
+  copyTextResult(event:MiniEvent){
+    const row=this.data.textRows.find(r=>r.attachmentId===event.currentTarget.dataset.id);
+    if(view.visible(this)&&row?.text)copyText(row.text);
   },
   stopReminderCheck(){
     const watch=reminderChecks.get(this);

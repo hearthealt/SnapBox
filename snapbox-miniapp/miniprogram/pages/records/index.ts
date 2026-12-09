@@ -5,16 +5,21 @@ import { STATUS, TYPES } from '../../model/record';
 import type { Tag } from '../../model/record';
 import { presentSummary } from '../../model/presentation';
 import type { Summary } from '../../model/presentation';
+import { ask, copyText, notify, showError } from '../../platform/actions';
 import { detail, editor, goLogin } from '../../platform/routes';
+import { openImage } from '../../state/media-draft';
+import { discardPending, isKnownOffline, observeOutbox, outboxBusy, pendingItems, syncOutbox } from '../../state/outbox';
+import type { PendingItem } from '../../state/outbox';
 import { PageView } from '../../state/page-view';
 import type { RecoveryState } from '../../state/session';
-import { sessionView } from '../../state/session';
+import { offlineScope, restoreSession, sessionView } from '../../state/session';
 
 const SIZE = 20;
 const view = new PageView();
 const cursors = new WeakMap<object, string>();
 const revisions = new WeakMap<object, number>();
 const tagLoads = new WeakMap<object, object>();
+const outboxWatches = new WeakMap<object, () => void>();
 type FilterKind = 'type' | 'status' | 'tag';
 type FilterOption = Tag & { icon?: string };
 const allTypes: FilterOption = { id: 'all', name: '全部类型', icon: 'inbox' };
@@ -29,6 +34,7 @@ const initial = {
   loading: false, error: '', keyword: '', current: {} as RecordFilter, hasFilters: false,
   typeOptions, statusOptions, tags: [] as Tag[], tagChoices: [allTags] as Tag[], tagQuery: '', tagsLoading: false, tagsError: false,
   panelKind: 'type' as FilterKind, panelOpen: false,
+  pending: [] as Pick<PendingItem,'key'|'title'|'problem'>[], pendingOpen: null as PendingItem|null, syncing: false, offline: false, canSync: false, canCapture: false,
 };
 
 function matchingTags(tags: Tag[], input: string): Tag[] {
@@ -45,21 +51,72 @@ Page({
       const changed = revisions.get(this) !== revision;
       revisions.set(this, revision);
       this.setData({ ...(changed ? initial : { items: [], loading: false, error: '', tagsLoading: false }), authenticated: Boolean(profile), recovery });
+      if (visible) this.refreshPending();
       if (visible && profile) {
         void this.loadPage();
         void this.refreshTags();
       }
     });
+    outboxWatches.get(this)?.();
+    outboxWatches.set(this, observeOutbox((synced) => {
+      if (!view.visible(this)) return;
+      this.refreshPending();
+      if (synced) void this.loadPage();
+    }));
   },
   onHide() {
     view.hide(this);
     cursors.delete(this);
     tagLoads.delete(this);
-    this.setData({ items: [], loading: false, error: '', panelOpen: false, tagsLoading: false });
+    this.setData({ items: [], loading: false, error: '', panelOpen: false, tagsLoading: false, pending: [], pendingOpen: null });
   },
-  onUnload() { view.unload(this); cursors.delete(this); revisions.delete(this); tagLoads.delete(this); },
+  onUnload() {
+    view.unload(this); cursors.delete(this); revisions.delete(this); tagLoads.delete(this);
+    outboxWatches.get(this)?.(); outboxWatches.delete(this);
+  },
+  refreshPending() {
+    const rows = pendingItems();
+    const pendingOpen = rows.find(item => item.key === this.data.pendingOpen?.key) ?? null;
+    this.setData({ pending: rows.map(({key,title,problem}) => ({key,title,problem})), pendingOpen,
+      syncing: outboxBusy(), offline: isKnownOffline(), canSync: rows.some(row => !row.problem), canCapture: Boolean(offlineScope()) });
+  },
+  togglePending(event: MiniEvent) {
+    const key = event.currentTarget.dataset.key;
+    this.setData({pendingOpen: key === this.data.pendingOpen?.key ? null : pendingItems().find(item => item.key === key) ?? null});
+  },
+  async syncPending() {
+    if (outboxBusy() || !this.data.pending.some(item => !item.problem)) return;
+    if (isKnownOffline()) { notify('联网后会自动同步'); return; }
+    const owner = offlineScope()?.userId;
+    const live = () => view.visible(this) && offlineScope()?.userId === owner;
+    try {
+      if (!await restoreSession()) { if (live()) notify('连接后重试同步'); return; }
+      if (!live()) return;
+      const synced = await syncOutbox();
+      if (live()) notify(synced ? `已同步 ${synced} 条` : '未同步，请检查网络或记录状态', synced > 0);
+    } catch (error) { if (live()) showError(error); }
+  },
+  async openPendingMedia(event: MiniEvent<{id:string}>) {
+    const row = this.data.pendingOpen, revision = sessionView().revision;
+    const file = row?.files.find(item => item.id === event.detail.id);
+    if (!row || !file || file.kind !== 'image') return;
+    const live = () => view.visible(this) && sessionView().revision === revision && this.data.pendingOpen?.key === row.key;
+    try { await openImage(file, live); } catch (error) { if (live()) showError(error); }
+  },
+  copyPending() {
+    const row = this.data.pendingOpen;
+    const text = row && [row.content, row.note].filter(Boolean).join('\n\n');
+    if (text) copyText(text);
+  },
+  async discardPendingItem() {
+    const row = this.data.pendingOpen, revision = sessionView().revision;
+    if (!row || outboxBusy() || !await ask('移除本机记录', '只移除本机副本，不会删除已同步的记录。', '移除')) return;
+    if (!view.visible(this) || sessionView().revision !== revision || this.data.pendingOpen?.key !== row.key) return;
+    try { discardPending(row.key); }
+    catch (error) { showError(error); }
+  },
   async onPullDownRefresh() {
-    try { await Promise.all([this.loadPage(), this.refreshTags()]); }
+    try { this.refreshPending(); await Promise.all([this.loadPage(), this.refreshTags()]); }
     finally { wx.stopPullDownRefresh(); }
   },
   onReachBottom() {
@@ -153,7 +210,7 @@ Page({
     void this.loadPage();
   },
   open(event: MiniEvent<{ id: string }>) { if (sessionView().profile) detail(event.detail.id); },
-  create() { if (sessionView().profile) editor(); },
+  create() { if (offlineScope()) editor(); },
   capture() { wx.switchTab({ url: '/pages/index/index' }); },
   login() { goLogin(); },
 });

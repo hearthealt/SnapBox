@@ -8,6 +8,7 @@ import com.snapbox.controller.AttachmentController;
 import com.snapbox.controller.AuthController;
 import com.snapbox.controller.HealthController;
 import com.snapbox.controller.OrganizationController;
+import com.snapbox.controller.RecognitionController;
 import com.snapbox.controller.RecordController;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -67,7 +68,7 @@ class OpenApiContractTest {
     private static Set<String> controllerOperations() {
         var routes = new TreeSet<String>();
         for (var controller : List.of(HealthController.class, AuthController.class, RecordController.class,
-                AttachmentController.class, OrganizationController.class)) {
+                AttachmentController.class, RecognitionController.class, OrganizationController.class)) {
             var root = AnnotatedElementUtils.findMergedAnnotation(controller, RequestMapping.class);
             Arrays.stream(controller.getDeclaredMethods()).forEach(method -> {
                 var mapping = AnnotatedElementUtils.findMergedAnnotation(method, RequestMapping.class);

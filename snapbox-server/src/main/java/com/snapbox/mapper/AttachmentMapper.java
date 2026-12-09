@@ -40,10 +40,10 @@ public interface AttachmentMapper {
     @Update("UPDATE sb_attachment SET status='BOUND',record_id=#{record},sort_order=#{position},expires_at=NULL WHERE user_id=#{user} AND id=#{id}")
     int bind(@Param("user") long user, @Param("id") long id, @Param("record") long record, @Param("position") int position);
 
-    @Update("UPDATE sb_attachment SET status='DELETING',record_id=NULL,expires_at=NULL WHERE user_id=#{user} AND id=#{id}")
+    @Update("UPDATE sb_attachment SET status='DELETING',record_id=NULL,expires_at=NULL,text_status='NONE',extracted_text=NULL,recognition_at=NULL,recognition_run=NULL WHERE user_id=#{user} AND id=#{id}")
     void retire(@Param("user") long user, @Param("id") long id);
 
-    @Update("UPDATE sb_attachment SET status='DELETING',record_id=NULL,expires_at=NULL WHERE user_id=#{user} AND record_id=#{record}")
+    @Update("UPDATE sb_attachment SET status='DELETING',record_id=NULL,expires_at=NULL,text_status='NONE',extracted_text=NULL,recognition_at=NULL,recognition_run=NULL WHERE user_id=#{user} AND record_id=#{record}")
     void retireRecord(@Param("user") long user, @Param("record") long record);
 
     @Update("UPDATE sb_attachment SET status='DELETING',expires_at=NULL WHERE status IN ('STAGED','FAILED','UPLOADING') AND expires_at<=#{now} ORDER BY id LIMIT 30")

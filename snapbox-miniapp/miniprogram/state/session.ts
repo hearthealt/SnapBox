@@ -59,6 +59,16 @@ function cachedCredential(): SessionCredential | null {
   catch { return null; }
 }
 
+export type OfflineScope = Pick<SessionCredential,'appId'|'envVersion'|'origin'|'userId'>;
+
+/** 曾验证过的会话允许保存本机草稿；真正同步仍须服务端恢复会话。 */
+export function offlineScope(): OfflineScope | null {
+  const current = active() || cachedCredential();
+  if (!current) return null;
+  const { appId, envVersion, origin, userId } = current;
+  return { appId, envVersion, origin, userId };
+}
+
 export function restoreSession(): Promise<Profile | null> {
   const current = active();
   if (current || signInTask || signOutTask) return Promise.resolve(current?.profile ?? null);

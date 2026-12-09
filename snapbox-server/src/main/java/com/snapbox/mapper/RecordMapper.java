@@ -47,7 +47,9 @@ public interface RecordMapper {
         <if test="filter.keyword != null">
           AND (LOCATE(#{filter.keyword},r.title)&gt;0 OR LOCATE(#{filter.keyword},r.content)&gt;0 OR LOCATE(#{filter.keyword},r.note)&gt;0
             OR EXISTS (SELECT 1 FROM sb_record_tag rt JOIN sb_tag t ON t.user_id=rt.user_id AND t.id=rt.tag_id
-                       WHERE rt.user_id=r.user_id AND rt.record_id=r.id AND LOCATE(#{filter.keyword},t.name)&gt;0))
+                       WHERE rt.user_id=r.user_id AND rt.record_id=r.id AND LOCATE(#{filter.keyword},t.name)&gt;0)
+            OR EXISTS (SELECT 1 FROM sb_attachment a WHERE a.user_id=r.user_id AND a.record_id=r.id
+                       AND a.status='BOUND' AND a.text_status='READY' AND LOCATE(#{filter.keyword},a.extracted_text)&gt;0))
         </if>
         <if test="afterTime != null">
           AND (r.created_at &lt; #{afterTime} OR (r.created_at=#{afterTime} AND r.id &lt; #{afterId}))

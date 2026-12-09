@@ -72,3 +72,13 @@
   white-space: nowrap;
 }
 .sb-button.detail-saved { color: #79521e; }
+
+.attachment-text { margin-top: 10rpx; }
+.attachment-text-item { border-top: 1rpx solid #ececf0; }
+.attachment-text-line { display: flex; align-items: center; gap: 10rpx; min-height: 82rpx; }
+.attachment-name { flex: 1; min-width: 0; color: #333335; font-size: 25rpx; }
+.attachment-state { color: #636366; font-size: 24rpx; }
+button.attachment-action.sb-button { min-height: 80rpx; padding: 0 12rpx; line-height: 1.25; font-size: 24rpx;
+  background: transparent; color: #604626; }
+.attachment-result { display: block; margin-bottom: 14rpx; font-size: 27rpx; line-height: 1.52;
+  color: #202024; white-space: pre-wrap; overflow-wrap: anywhere; }

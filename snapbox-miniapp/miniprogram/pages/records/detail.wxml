@@ -12,6 +12,21 @@
         <text wx:if="{{record.content}}" class="body-text" user-select="true">{{record.content}}</text>
         <view wx:if="{{files.length}}" class="detail-attachments">
           <attachment-strip items="{{files}}" layout="{{record.attachmentLayout}}" bind:open="openMedia" />
+          <view class="attachment-text" wx:if="{{textRows.length || textError}}">
+            <view wx:for="{{textRows}}" wx:key="attachmentId" class="attachment-text-item">
+              <view class="attachment-text-line">
+                <text class="attachment-name">{{item.name}}</text>
+                <text wx:if="{{item.stateLabel}}" class="attachment-state">{{item.stateLabel}}</text>
+                <button wx:if="{{item.action}}" size="mini" class="sb-button attachment-action" data-id="{{item.attachmentId}}" bindtap="requestText" disabled="{{textBusy || working}}" hover-class="pressed">{{item.action}}</button>
+                <block wx:if="{{item.text}}">
+                  <button size="mini" class="sb-button attachment-action" data-id="{{item.attachmentId}}" bindtap="toggleText" hover-class="pressed" aria-expanded="{{textOpen === item.attachmentId}}">{{textOpen === item.attachmentId ? '收起' : '查看文字'}}</button>
+                  <button size="mini" class="sb-button attachment-action" data-id="{{item.attachmentId}}" bindtap="copyTextResult" hover-class="pressed">复制</button>
+                </block>
+              </view>
+              <text wx:if="{{item.text && textOpen === item.attachmentId}}" class="attachment-result" user-select="true">{{item.text}}</text>
+            </view>
+            <button wx:if="{{textError}}" size="mini" class="sb-button attachment-action" bindtap="reloadText" disabled="{{textBusy}}" hover-class="pressed">重新加载识别状态</button>
+          </view>
         </view>
         <text wx:if="{{record.note}}" class="body-text record-note" user-select="true">{{record.note}}</text>
         <view wx:if="{{labels.length}}" class="detail-tags">

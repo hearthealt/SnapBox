@@ -7,6 +7,9 @@ server:
 spring:
   config:
     import:
+      # 先读取运行目录里的相对路径；后面的 .env 和进程环境变量仍可手动覆盖。
+      - "optional:file:./snapbox-server/recognition-runtime/paths.properties"
+      - "optional:file:./recognition-runtime/paths.properties"
       # 从项目根目录直接运行主类时，读取后端目录里的 .env。
       - "optional:file:./snapbox-server/.env[.properties]"
       # 从后端目录启动时直接读取 .env；若两处都有，后者优先，环境变量仍可覆盖。
@@ -57,6 +60,12 @@ snapbox:
   auth:
     app-id: ${SNAPBOX_WECHAT_APP_ID:}
     app-secret: ${SNAPBOX_WECHAT_APP_SECRET:}
+  media-recognition:
+    ocr-executable: ${SNAPBOX_OCR_EXECUTABLE:recognition-runtime/windows-x64/tesseract/tesseract.exe}
+    ffmpeg-executable: ${SNAPBOX_FFMPEG_EXECUTABLE:}
+    whisper-executable: ${SNAPBOX_WHISPER_EXECUTABLE:}
+    whisper-model: ${SNAPBOX_WHISPER_MODEL:}
+    whisper-language: ${SNAPBOX_WHISPER_LANGUAGE:zh}
   wechat-reminders:
     enabled: ${SNAPBOX_WECHAT_REMINDERS_ENABLED:false}
     check-token-on-startup: ${SNAPBOX_WECHAT_REMINDER_TOKEN_CHECK_ON_STARTUP:false}

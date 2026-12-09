@@ -1,12 +1,35 @@
 <sb-header title="收纳" />
 <view class="screen inbox">
+  <view wx:if="{{pending.length}}" class="sheet pending-sheet">
+    <view class="pending-toolbar">
+      <text class="pending-count">待同步 {{pending.length}}</text>
+      <text wx:if="{{offline}}" class="pending-problem">未联网</text>
+      <button wx:elif="{{canSync}}" size="mini" class="sb-button pending-action" bindtap="syncPending" disabled="{{syncing}}" hover-class="pressed">{{syncing ? '同步中' : '立即同步'}}</button>
+    </view>
+    <block wx:for="{{pending}}" wx:key="key">
+      <button size="mini" class="sb-button pending-row" data-key="{{item.key}}" bindtap="togglePending" hover-class="pressed" aria-expanded="{{pendingOpen.key === item.key}}">
+        <text class="pending-title">{{item.title}}</text><text wx:if="{{item.problem}}" class="pending-problem">需处理</text><sb-icon name="chevron" size="22" />
+      </button>
+      <view wx:if="{{pendingOpen.key === item.key}}" class="pending-body">
+        <text wx:if="{{pendingOpen.content}}" class="pending-text" user-select="true">{{pendingOpen.content}}</text>
+        <text wx:if="{{pendingOpen.note}}" class="pending-text pending-note" user-select="true">{{pendingOpen.note}}</text>
+        <attachment-strip wx:if="{{pendingOpen.files.length}}" items="{{pendingOpen.files}}" bind:open="openPendingMedia" />
+        <text wx:if="{{pendingOpen.problem}}" class="pending-problem">{{pendingOpen.problem}}</text>
+        <view class="pending-actions">
+          <button wx:if="{{pendingOpen.content || pendingOpen.note}}" size="mini" class="sb-button pending-action" bindtap="copyPending" hover-class="pressed">复制文字</button>
+          <button size="mini" class="sb-button pending-action" bindtap="discardPendingItem" disabled="{{syncing}}" hover-class="pressed">移除本机</button>
+        </view>
+      </view>
+    </block>
+  </view>
   <view wx:if="{{!authenticated}}" class="sheet guest-inbox">
     <view class="guest-summary">
       <view class="guest-icon" aria-hidden="true"><sb-icon name="inbox" size="36" /></view>
       <view class="guest-copy"><text class="guest-title">私人收纳</text><text class="guest-note">{{recovery === 'checking' ? '恢复登录中' : (recovery === 'retry' ? '暂时无法连接' : '登录后查看你保存的内容')}}</text></view>
     </view>
     <view class="guest-actions">
-      <button size="mini" class="sb-button api-inline" bindtap="capture" hover-class="pressed">先记一条</button>
+      <button wx:if="{{canCapture}}" size="mini" class="sb-button api-inline" bindtap="create" hover-class="pressed">新建</button>
+      <button wx:else size="mini" class="sb-button api-inline" bindtap="capture" hover-class="pressed">先记一条</button>
       <button size="mini" class="sb-button api-primary" bindtap="login" hover-class="pressed">{{recovery === 'idle' ? '微信登录' : '恢复登录'}}</button>
     </view>
   </view>
@@ -36,7 +59,7 @@
     </view>
     <view wx:if="{{error}}" class="inbox-message"><text>{{error}}</text><button size="mini" class="sb-button inbox-retry" bindtap="retry" hover-class="pressed">重新加载</button></view>
     <view wx:elif="{{loading}}" class="inbox-message"><text>加载中</text></view>
-    <view wx:elif="{{!items.length}}" class="inbox-message">
+    <view wx:elif="{{!items.length && (hasFilters || !pending.length)}}" class="inbox-message">
       <text>{{hasFilters ? '没有符合条件的收纳' : '暂无收纳'}}</text>
       <button wx:if="{{hasFilters}}" size="mini" class="sb-button inbox-retry" bindtap="resetFilters" hover-class="pressed">清除筛选</button>
     </view>

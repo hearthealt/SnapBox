@@ -4,7 +4,8 @@ import type { CreatedRecord, TextDraft } from '../api/records';
 import { newWriteKey } from '../platform/write-key';
 
 export const MAX_TEXT = 10_000;
-const RETRY_WINDOW = 24 * 60 * 60_000;
+// 服务端回执 24 小时，留出余量防止迟到请求在回执清理后再次创建。
+export const SAFE_REPLAY_MS = 23 * 60 * 60_000;
 const REJECTED_WITHOUT_WRITE = [400, 401, 403, 413, 415, 422, 429];
 
 function checkText(value: string, label: string, max: number): void {
@@ -13,9 +14,9 @@ function checkText(value: string, label: string, max: number): void {
   if (chars.some((c) => c.length === 1 && /[\ud800-\udfff]/.test(c))) throw new Error(`${label}含有无效字符`);
 }
 
-function draftOf(draft: TextDraft): TextDraft {
+export function normalizeDraft(draft: TextDraft, hasLocalFiles = false): TextDraft {
   const { content, title = '', note = '', sourceType } = draft;
-  if (!content.trim() && !draft.attachmentIds?.length) throw new Error('请输入内容或添加文件');
+  if (!content.trim() && !draft.attachmentIds?.length && !hasLocalFiles) throw new Error('请输入内容或添加文件');
   checkText(content, '正文', MAX_TEXT);
   checkText(title, '标题', 100);
   checkText(note, '备注', 2_000);
@@ -25,7 +26,8 @@ function draftOf(draft: TextDraft): TextDraft {
     ...(draft.contentType!==undefined ? {contentType:draft.contentType} : {}) };
 }
 
-interface Intent { revision: number; body: TextDraft; key: string; startedAt: number }
+export interface FrozenCreate { body: TextDraft; key: string; startedAt: number }
+interface Intent extends FrozenCreate { revision: number }
 
 /** 只保存在当前页面会话内，超时后重试沿用原参数与 UUID，不自动重复提交。 */
 export class TextSave {
@@ -33,14 +35,19 @@ export class TextSave {
   private saving = false;
 
   canRetry(): boolean { return this.intent !== undefined; }
+  frozen(revision: number): FrozenCreate | undefined {
+    if (!this.intent || this.intent.revision !== revision) return undefined;
+    const { body, key, startedAt } = this.intent;
+    return { body, key, startedAt };
+  }
   abandon(): void { if (!this.saving) this.intent = undefined; }
 
   async submit(revision: number, draft: TextDraft): Promise<CreatedRecord> {
     if (this.saving) throw new Error('正在保存');
-    const body = draftOf(draft);
+    const body = normalizeDraft(draft);
     const previous = this.intent;
     if (previous && (previous.revision !== revision || JSON.stringify(previous.body) !== JSON.stringify(body)
-        || Date.now() - previous.startedAt >= RETRY_WINDOW)) throw new Error('请先核对上次保存结果');
+        || Date.now() < previous.startedAt || Date.now() - previous.startedAt >= SAFE_REPLAY_MS)) throw new Error('请先核对上次保存结果');
     this.saving = true;
     try {
       const intent = previous || { revision, body, key: await newWriteKey(), startedAt: Date.now() };

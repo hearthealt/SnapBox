@@ -254,15 +254,15 @@ test('微信资料由原生选填；游客保留捕获区和真实收纳空态',
   }
 });
 
-test('管理路由已注册；小程序包不含示例素材，且只有登录凭证能落缓存', () => {
+test('管理路由已注册；小程序包不含示例素材，且不把待同步内容混入登录缓存', () => {
   assert.equal(existsSync(join(root, 'assets/demo')), false);
   assert.equal(existsSync(join(root, 'data/runtime.ts')), false);
   for (const route of ['tags', 'reminders', 'trash']) assert.ok(app.pages.includes(`pages/${route}/index`));
   for (const file of files.filter((path) => /\.(?:ts|wxml|wxss|json)$/.test(path))) {
     const source = readFileSync(file, 'utf8');
     if (file !== join(root, 'state', 'session-cache.ts')) assert.doesNotMatch(source, /[gs]etStorageSync|removeStorageSync/, relative(root, file));
-    assert.doesNotMatch(source, /资产演示|\/assets\/demo\/|demoSnapshot|snapbox\.records\.v1|本机保存|清除本机收纳|local-(?:alice|bob)/,
-      `${relative(root, file)} 仍包含测试数据或本机保存入口`);
+    assert.doesNotMatch(source, /资产演示|\/assets\/demo\/|demoSnapshot|snapbox\.records\.v1|清除本机收纳|local-(?:alice|bob)/,
+      `${relative(root, file)} 仍包含测试数据或旧本机仓库入口`);
   }
   assert.equal(config.setting.urlCheck, true);
 });

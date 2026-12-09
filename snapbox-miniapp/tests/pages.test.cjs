@@ -259,11 +259,12 @@ test('首页、收纳、详情、我的串起登录、文字保存与退出；�
   assert.equal(home.data.text, content);
   assert.equal(ui.calls.some(({ path, method }) => path === '/api/v1/records' && method === 'POST'), false);
   await home.save();
-  assert.equal(home.data.retry, true);
-  assert.equal(home.data.text, content);
-  home.onText(input('结果未确认前不要改参数'));
-  assert.equal(home.data.text, content);
-  await home.save();
+  const {pendingItems,syncOutbox} = await load('state/outbox.ts');
+  assert.equal(home.data.retry, false);
+  assert.equal(home.data.text, '');
+  assert.equal(pendingItems()[0]?.content, content);
+  assert.equal(await syncOutbox(), 1);
+  assert.deepEqual(pendingItems(), []);
   await tick();
   assert.equal(home.data.retry, false);
   assert.equal(home.data.text, '');
@@ -839,4 +840,41 @@ test('语音播放器显示时长，切页或播放结束后释放播放器', as
   component.pageLifetimes.hide.call(clip);
   assert.equal(clip.data.playing, false);
   assert.equal(players[1].destroyed, true);
+});
+
+test('详情主动触发 OCR 和转写，展示结果；隐藏后旧结果不落到页面', async () => {
+  const ui=fixtureWx(), auth=await load('state/session.ts');
+  const sheet=await mount('pages/records/detail');
+  const path=`/api/v1/records/${common.id}`;
+  const image='30041',voice='30042';
+  let imageStatus='NONE',voiceStatus='FAILED', resolveLate;
+  const row=(attachmentId,kind,status,text=null)=>({attachmentId,kind,status,text,available:true});
+  const record={...summary,content:'原文',note:'',updatedAt:createdAt,zoneId:'Asia/Shanghai',recognizedData:{entities:{}},
+    tagIds:[],attachments:[{id:image,kind:'image',path:`/api/v1/attachments/${image}/content`,thumbnailPath:`/api/v1/attachments/${image}/content?variant=thumb`,durationMs:0},
+      {id:voice,kind:'voice',path:`/api/v1/attachments/${voice}/content`,durationMs:2200}],attachmentCount:2};
+  ui.handle=(r,base)=>{
+    if(r.path===path)return success(record);
+    if(r.path===`${path}/recognitions`){
+      const ocr=row(image,'image',imageStatus,imageStatus==='READY'?'图片识别文字':null), asr=row(voice,'voice',voiceStatus);
+      return voiceStatus==='RUNNING'?new Promise(resolve=>{resolveLate=()=>resolve(success([ocr,row(voice,'voice','READY','旧请求的转写')]));}):success([ocr,asr]);
+    }
+    if(r.path===`${path}/recognitions/${image}`){imageStatus='PENDING';return success(row(image,'image',imageStatus));}
+    if(r.path===`${path}/recognitions/${voice}`){voiceStatus='RUNNING';return success(row(voice,'voice',voiceStatus));}
+    return base();
+  };
+  const tap=id=>({currentTarget:{dataset:{id}}});
+  await auth.signIn();sheet.onLoad({id:common.id});sheet.onShow();await tick();
+  try {
+    assert.deepEqual(sheet.data.textRows.map(r=>r.action),['提取文字','重试']);
+    assert.equal(ui.calls.filter(r=>r.path.includes('/recognitions')&&r.method==='POST').length,0);
+    await sheet.requestText(tap(image));assert.equal(sheet.data.textRows[0].status,'PENDING');
+    imageStatus='READY';await sheet.reloadText();
+    sheet.toggleText(tap(image));assert.equal(sheet.data.textOpen,image);
+    sheet.copyTextResult(tap(image));assert.equal(ui.copy,'图片识别文字');
+    await sheet.requestText(tap(voice));
+    assert.equal(sheet.data.textRows[1].stateLabel,'处理中');
+    const late=sheet.reloadText();await tick();sheet.onHide();resolveLate();await late;
+    assert.deepEqual(sheet.data.textRows,[]);
+    assert.equal(sheet.data.textOpen,'');
+  } finally { sheet.onUnload();await auth.signOut(); }
 });

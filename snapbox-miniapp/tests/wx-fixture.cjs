@@ -13,14 +13,23 @@ const SESSION_KEY = 'snapbox.auth.session.v1';
 function fixtureWx() {
   const ui = {
     actor: 'a', appId: 'wx0000000000000001', env: 'develop', platform: 'devtools', calls: [], logins: 0, toasts: [], urls: [], storage: new Map(),
-    clipboard: '', copy: '', back: 0, warnings: 0, pulls: 0, confirm: true, handle: undefined,
+    network: 'wifi', uploads: [], clipboard: '', copy: '', back: 0, warnings: 0, pulls: 0, confirm: true, handle: undefined,
   };
   const fs = new Map();
   const dirs = new Set();
+  const networkObservers = new Set();
+  ui.setNetwork = (network) => {
+    ui.network = network;
+    for (const observe of networkObservers) observe({networkType:network,isConnected:network!=='none'});
+  };
   const fileSystem = {
     accessSync(path) { if (!fs.has(path) && !dirs.has(path)) throw new Error('not found'); },
     mkdirSync(path) { dirs.add(path); },
     writeFileSync(path, value) { fs.set(path, value); },
+    readFileSync(path) { this.accessSync(path); return fs.get(path); },
+    statSync(path) { this.accessSync(path); return {size:Buffer.byteLength(fs.get(path))}; },
+    copyFileSync(from, to) { this.accessSync(from); fs.set(to, fs.get(from)); },
+    renameSync(from, to) { this.copyFileSync(from,to); fs.delete(from); },
     readdirSync(path) { return [...fs.keys()].filter((name) => name.startsWith(`${path}/`)).map((name) => name.slice(path.length + 1)); },
     unlinkSync(path) { fs.delete(path); },
   };
@@ -34,6 +43,8 @@ function fixtureWx() {
     removeStorageSync: (key) => ui.storage.delete(checkedKey(key)),
     getAccountInfoSync: () => ({ miniProgram: { appId: ui.appId, envVersion: ui.env } }),
     getDeviceInfo: () => ({ platform: ui.platform }),
+    getNetworkType: ({success:done}) => queueMicrotask(() => done({networkType:ui.network})),
+    onNetworkStatusChange: (observe) => networkObservers.add(observe),
     login({ success, fail }) {
       ui.logins++;
       const code = `wechat-code-${ui.actor}`;
@@ -59,12 +70,23 @@ function fixtureWx() {
         if (request.path === '/api/v1/tags') return success([]);
         return rejected(404, 40400);
       };
-      void Promise.resolve().then(() => ui.handle ? ui.handle(request, base) : base()).then((reply) => {
+      void Promise.resolve().then(() => ui.network === 'none' ? undefined : ui.handle ? ui.handle(request, base) : base()).then((reply) => {
         if (reply) options.success({ statusCode: reply.status, data: reply.envelope });
         else options.fail({ errMsg: 'synthetic transport error' });
       }, () => options.fail({ errMsg: 'synthetic transport error' }));
       return { abort() {} };
     },
+    uploadFile(options) {
+      const request = {path:options.filePath,fields:options.formData,authorization:options.header.Authorization};
+      ui.uploads.push(request);
+      queueMicrotask(() => {
+        if (ui.network === 'none' || !fs.has(request.path)) { options.fail({errMsg:'synthetic transfer failure'}); return; }
+        const reply=ui.handleUpload?.(request) || success({id:String(31_000+ui.uploads.length),status:'STAGED'});
+        options.success({statusCode:reply.status,data:JSON.stringify(reply.envelope)});
+      });
+      return { abort() {} };
+    },
+    previewImage({urls}) { ui.previews = urls; },
     navigateTo({ url, fail }) {
       ui.urls.push(url);
       const errMsg = ui.navigateError;

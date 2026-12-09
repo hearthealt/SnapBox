@@ -9,6 +9,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.snapbox.entity.ReminderDelivery.Status;
 import com.snapbox.exception.ApiProblem;
+import com.snapbox.integration.recognition.LocalMediaText;
 import com.snapbox.integration.wechat.WechatCodeExchange;
 import com.snapbox.integration.wechat.WechatReminderClient;
 import com.snapbox.integration.wechat.WechatReminderPolicy;
@@ -81,6 +82,7 @@ class TextApiMySqlTest {
     @Autowired PlatformTransactionManager transactions;
     @SpyBean WechatReminderPolicy servicePolicy;
     @MockBean WechatCodeExchange wechatLogin;
+    @MockBean LocalMediaText mediaText;
 
     @DynamicPropertySource
     static void dataSource(DynamicPropertyRegistry registry) {
@@ -537,6 +539,90 @@ class TextApiMySqlTest {
         } finally {
             jdbc.update("UPDATE sb_user SET status = 'ACTIVE' WHERE id = ?", alice.id());
         }
+    }
+
+    @Test
+    void recognitionRunsForOwnedMediaAndAddsSearchableTextWithoutEditingTheRecord() throws Exception {
+        var alice = login("local-alice");
+        var bob = login("local-bob");
+        var imageBytes = new ByteArrayOutputStream();
+        assertTrue(ImageIO.write(new BufferedImage(300, 160, BufferedImage.TYPE_INT_RGB), "png", imageBytes));
+        String image = stageRecognitionFile(alice, "image", new MockMultipartFile("file", "fixture.png", "image/png", imageBytes.toByteArray()));
+        // 自造帧头只测试上传链路；语音引擎由替身驱动，真实解码另有本机测试。
+        byte[] mp3 = new byte[100];
+        mp3[0] = (byte) 0xff; mp3[1] = (byte) 0xf3; mp3[2] = (byte) 0x80; mp3[3] = (byte) 0xc4;
+        String voice = stageRecognitionFile(alice, "voice", new MockMultipartFile("file", "fixture.mp3", "audio/mpeg", mp3));
+        String id = body(create(alice, UUID.randomUUID().toString(),
+            Map.of("content", "合成测试原文", "sourceType", 2, "attachmentIds", List.of(image, voice)))
+            .andExpect(status().isCreated()).andReturn()).required("data").required("id").textValue();
+        String url = RECORDS + "/" + id, recognition = url + "/recognitions";
+        var owner = alice.bearer();
+        mvc.perform(get(recognition)).andExpect(status().isUnauthorized());
+        mvc.perform(get(recognition).header(HttpHeaders.AUTHORIZATION, bob.bearer())).andExpect(status().isNotFound());
+        mvc.perform(post(recognition + "/" + image).header(HttpHeaders.AUTHORIZATION, bob.bearer())).andExpect(status().isNotFound());
+        String differentRecord = saveText(alice, "不含附件的同账号记录");
+        mvc.perform(post(RECORDS + "/" + differentRecord + "/recognitions/" + image).header(HttpHeaders.AUTHORIZATION, owner))
+            .andExpect(status().isNotFound());
+        mvc.perform(get(recognition).header(HttpHeaders.AUTHORIZATION, owner)).andExpect(status().isOk())
+            .andExpect(jsonPath("$.data[0].status").value("NONE")).andExpect(jsonPath("$.data[0].available").value(false));
+        mvc.perform(post(recognition + "/" + image).header(HttpHeaders.AUTHORIZATION, owner)).andExpect(status().isServiceUnavailable());
+
+        when(mediaText.available("image")).thenReturn(true);
+        when(mediaText.available("voice")).thenReturn(true);
+        when(mediaText.read(eq("image"), any())).thenReturn("图像提取独有样本 Alpha518");
+        when(mediaText.read(eq("voice"), any())).thenThrow(new java.io.IOException("合成失败")).thenReturn("转写独有样本 Beta821");
+        mvc.perform(post(recognition + "/" + image).header(HttpHeaders.AUTHORIZATION, owner)).andExpect(status().isOk())
+            .andExpect(jsonPath("$.data.status").value("PENDING"));
+        mvc.perform(post(recognition + "/" + voice).header(HttpHeaders.AUTHORIZATION, owner)).andExpect(status().isOk());
+        awaitRecognition(recognition, owner, image, "READY");
+        awaitRecognition(recognition, owner, voice, "FAILED");
+        mvc.perform(post(recognition + "/" + image).header(HttpHeaders.AUTHORIZATION, owner)).andExpect(status().isOk())
+            .andExpect(jsonPath("$.data.status").value("READY"));
+        mvc.perform(post(recognition + "/" + voice).header(HttpHeaders.AUTHORIZATION, owner)).andExpect(status().isOk());
+        awaitRecognition(recognition, owner, voice, "READY");
+        verify(mediaText, times(1)).read(eq("image"), any());
+        verify(mediaText, times(2)).read(eq("voice"), any());
+
+        mvc.perform(get(recognition).header(HttpHeaders.AUTHORIZATION, owner)).andExpect(status().isOk())
+            .andExpect(jsonPath("$.data[1].text").value("转写独有样本 Beta821"));
+        mvc.perform(get(url).header(HttpHeaders.AUTHORIZATION, owner)).andExpect(status().isOk())
+            .andExpect(jsonPath("$.data.version").value(1)).andExpect(jsonPath("$.data.content").value("合成测试原文"));
+        mvc.perform(get(RECORDS).param("keyword", "图像提取独有样本").header(HttpHeaders.AUTHORIZATION, owner)).andExpect(status().isOk())
+            .andExpect(jsonPath("$.data.items[0].id").value(id));
+        mvc.perform(get("/api/v1/search").param("keyword", "Beta821").header(HttpHeaders.AUTHORIZATION, owner)).andExpect(status().isOk())
+            .andExpect(jsonPath("$.data.items[0].id").value(id));
+        mvc.perform(get(RECORDS).param("keyword", "Beta821").header(HttpHeaders.AUTHORIZATION, bob.bearer())).andExpect(status().isOk())
+            .andExpect(jsonPath("$.data.items").isEmpty());
+
+        mvc.perform(put(url).header(HttpHeaders.AUTHORIZATION, owner).header("X-Record-Version", 1).contentType(MediaType.APPLICATION_JSON)
+            .content(json.writeValueAsBytes(Map.of("content", "合成测试原文", "attachmentIds", List.of(voice))))).andExpect(status().isOk());
+        mvc.perform(get(RECORDS).param("keyword", "Alpha518").header(HttpHeaders.AUTHORIZATION, owner)).andExpect(status().isOk())
+            .andExpect(jsonPath("$.data.items").isEmpty());
+        mvc.perform(post(recognition + "/" + image).header(HttpHeaders.AUTHORIZATION, owner)).andExpect(status().isNotFound());
+        assertEquals(0, jdbc.queryForObject("SELECT COUNT(*) FROM sb_attachment WHERE id=? AND extracted_text IS NOT NULL", Integer.class, image));
+        mvc.perform(delete(url).header(HttpHeaders.AUTHORIZATION, owner).header("X-Record-Version", 2)).andExpect(status().isOk());
+        mvc.perform(get(recognition).header(HttpHeaders.AUTHORIZATION, owner)).andExpect(status().isNotFound());
+        mvc.perform(get(RECORDS).param("keyword", "Beta821").header(HttpHeaders.AUTHORIZATION, owner)).andExpect(status().isOk())
+            .andExpect(jsonPath("$.data.items").isEmpty());
+    }
+
+    private String stageRecognitionFile(Login user, String kind, MockMultipartFile file) throws Exception {
+        var upload = multipart("/api/v1/attachments/upload").file(file).param("uploadKey", UUID.randomUUID().toString()).param("kind", kind);
+        if (kind.equals("voice")) upload.param("durationMs", "2000");
+        return body(mvc.perform(upload.header(HttpHeaders.AUTHORIZATION, user.bearer())).andExpect(status().isOk()).andReturn())
+            .required("data").required("id").textValue();
+    }
+
+    private void awaitRecognition(String path, String owner, String id, String expected) throws Exception {
+        long stop = System.nanoTime() + TimeUnit.SECONDS.toNanos(12);
+        String actual = "";
+        do {
+            var items = body(mvc.perform(get(path).header(HttpHeaders.AUTHORIZATION, owner)).andExpect(status().isOk()).andReturn()).required("data");
+            for (JsonNode item : items) if (id.equals(item.path("attachmentId").asText())) actual = item.path("status").asText();
+            if (expected.equals(actual)) return;
+            Thread.sleep(100);
+        } while (System.nanoTime() < stop);
+        assertEquals(expected, actual);
     }
 
     private String saveText(Login owner, String content) throws Exception {

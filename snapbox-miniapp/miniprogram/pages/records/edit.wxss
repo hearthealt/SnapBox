@@ -9,3 +9,5 @@
 .edit-tags{display:flex;flex-wrap:wrap;gap:8rpx;}
 .sb-button.tag-choice{min-height:36px;padding:0 18rpx;background:#e9e9ee;color:#171719;border-radius:32rpx;}
 .sb-button.tag-choice.on{background:#202022;color:#fff;}
+
+.edit-media-actions { display: flex; align-items: center; gap: 12rpx; }

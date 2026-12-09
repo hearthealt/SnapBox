@@ -48,3 +48,17 @@
 .tag-option .option-text { display: block; white-space: normal; word-break: break-word; overflow-wrap: anywhere; line-height: 1.35; }
 .sb-button.tag-option + .sb-button.tag-option { border-top: 1rpx solid #e8e8ec; }
 .tag-message { justify-content: flex-start; padding: 0 8rpx; }
+
+.pending-sheet { overflow: hidden; margin-bottom: 16rpx; }
+.pending-toolbar, .pending-actions, button.pending-row.sb-button { display: flex; align-items: center; gap: 12rpx; }
+.pending-toolbar { justify-content: space-between; padding: 0 18rpx 0 24rpx; }
+.pending-count { font-size: 24rpx; font-weight: 650; color: #654624; }
+button.pending-row.sb-button { width: 100%; min-height: 86rpx; padding: 0 24rpx; border-top: 1rpx solid #ececf0;
+  border-radius: 0; background: transparent; text-align: left; color: #202024; line-height: 1.4; box-sizing: border-box; }
+.pending-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 27rpx; }
+.pending-body { padding: 0 24rpx 12rpx; }
+.pending-text { display: block; margin: 4rpx 0 12rpx; color: #202024; font-size: 27rpx; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
+.pending-note { color: #636366; }
+.pending-problem { color: #80542b; font-size: 23rpx; }
+.pending-actions { justify-content: flex-end; }
+button.pending-action.sb-button { min-height: 84rpx; line-height: 1.25; padding: 0 12rpx; color: #604626; background: transparent; font-size: 24rpx; }

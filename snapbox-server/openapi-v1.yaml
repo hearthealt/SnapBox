@@ -316,6 +316,50 @@ paths:
                         properties:
                           items: {type: array, items: {$ref: '#/components/schemas/Attachment'}}
         default: {$ref: '#/components/responses/ApiFailure'}
+  /api/v1/records/{id}/recognitions:
+    parameters: *idParams
+    get:
+      tags: [附件]
+      operationId: listAttachmentRecognitions
+      summary: 查询记录的 OCR / 语音转写状态和结果
+      responses:
+        '200':
+          description: 仅列出当前账号可见的已绑定附件，未配置引擎也可查询已有结果
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - {$ref: '#/components/schemas/Success'}
+                  - properties:
+                      data: {type: array, maxItems: 10, items: {$ref: '#/components/schemas/AttachmentRecognition'}}
+        '404': {$ref: '#/components/responses/ApiFailure'}
+        default: {$ref: '#/components/responses/ApiFailure'}
+  /api/v1/records/{id}/recognitions/{attachmentId}:
+    parameters:
+      - {$ref: '#/components/parameters/Id'}
+      - name: attachmentId
+        in: path
+        required: true
+        schema: {$ref: '#/components/schemas/Id'}
+    post:
+      tags: [附件]
+      operationId: queueAttachmentRecognition
+      summary: 图片提取文字或录音转写
+      description: 用户主动触发；已有任务返回现状，失败或无文字可重试。不改原文与记录版本。
+      responses:
+        '200':
+          description: 已排队或已有结果
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - {$ref: '#/components/schemas/Success'}
+                  - properties:
+                      data: {$ref: '#/components/schemas/AttachmentRecognition'}
+        '404': {$ref: '#/components/responses/ApiFailure'}
+        '429': {$ref: '#/components/responses/ApiFailure'}
+        '503': {$ref: '#/components/responses/ApiFailure'}
+        default: {$ref: '#/components/responses/ApiFailure'}
   /api/v1/attachments/upload:
     post:
       tags: [附件]
@@ -780,6 +824,15 @@ components:
         durationMs: {type: integer, minimum: 0, description: 图片为 0}
         path: {type: string, example: /api/v1/attachments/42/content}
         thumbnailPath: {type: string, nullable: true, example: '/api/v1/attachments/42/content?variant=thumb'}
+    AttachmentRecognition:
+      type: object
+      required: [attachmentId, kind, status, text, available]
+      properties:
+        attachmentId: {$ref: '#/components/schemas/Id'}
+        kind: {type: string, enum: [image, voice]}
+        status: {type: string, enum: [NONE, PENDING, RUNNING, READY, EMPTY, FAILED]}
+        text: {type: string, nullable: true, maxLength: 4000, description: 仅 READY 时返回文本，不覆盖原始记录}
+        available: {type: boolean, description: 本机是否配置了此类型的引擎文件}
     Tag:
       type: object
       required: [id, name]

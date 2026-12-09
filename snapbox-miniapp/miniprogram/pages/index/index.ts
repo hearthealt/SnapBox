@@ -4,8 +4,10 @@ import type { Summary } from '../../model/presentation';
 import { ask, choosePhotos, clipboardText, notify, showError } from '../../platform/actions';
 import { detail, goLogin, openInbox } from '../../platform/routes';
 import { PageView } from '../../state/page-view';
+import { observeOutbox } from '../../state/outbox';
+import { saveNew } from '../../state/save-new';
 import type { RecoveryState } from '../../state/session';
-import { sessionView } from '../../state/session';
+import { offlineScope, sessionView } from '../../state/session';
 import { MAX_TEXT, resetTextSave, sameTextSave, textSaveFor } from '../../state/text-save';
 
 import { mediaDraft, openImage, resetMediaDraft } from '../../state/media-draft';
@@ -14,10 +16,11 @@ import { discardVoice, startVoice, stopVoice } from '../../platform/voice';
 import type { VoiceState } from '../../platform/voice';
 
 const view = new PageView();
-const accounts = new WeakMap<object, { revision: number; authenticated: boolean }>();
+const accounts = new WeakMap<object, { revision: number; owner?: string; verified: boolean }>();
+const outboxWatches = new WeakMap<object, () => void>();
 const emptyDraft = { text: '', source: 0 as 0 | 1, busy: false, retry: false, files: [] as DraftFile[],
   voiceState: 'idle' as VoiceState, selecting: false };
-const initial = { ...emptyDraft, authenticated: false, recovery: 'idle' as RecoveryState, recent: [] as Summary[], loadFailed: false };
+const initial = { ...emptyDraft, authenticated: false, canSaveLocally: false, recovery: 'idle' as RecoveryState, recent: [] as Summary[], loadFailed: false };
 
 Page({
   data: initial,
@@ -25,20 +28,25 @@ Page({
     view.show(this, (account, visible) => {
       const previous = accounts.get(this);
       const authenticated = Boolean(account.profile);
-      const changed = previous?.revision !== account.revision;
-      // 仅把本页新写的游客草稿带过这一次登录；退出、过期或换号仍清空私人草稿。
-      const keepGuestDraft = previous && !previous.authenticated && authenticated && previous.revision + 1 === account.revision;
-      accounts.set(this, { revision: account.revision, authenticated });
-      if (changed) {
-        resetTextSave(this);
-        if (!keepGuestDraft) resetMediaDraft(this);
-      }
-      this.setData({ authenticated, recovery: account.recovery, recent: [], loadFailed: false, ...(changed && !keepGuestDraft ? emptyDraft : {}) });
+      const owner = offlineScope()?.userId;
+      const changed = previous?.revision !== account.revision || previous?.owner !== owner;
+      // 恢复同一账号时保留离线输入；旧账号的草稿不会转给另一个账号。
+      const keep = previous && !previous.verified && authenticated && previous.revision + 1 === account.revision
+        && (!previous.owner || previous.owner === owner);
+      accounts.set(this, { revision: account.revision, owner, verified: authenticated });
+      if (changed && !keep) { resetTextSave(this); resetMediaDraft(this); discardVoice(); }
+      this.setData({ authenticated, canSaveLocally: Boolean(owner), recovery: account.recovery, recent: [], loadFailed: false,
+        ...(changed && !keep ? emptyDraft : {}) });
       if (visible && account.profile) void this.refresh();
     });
+    outboxWatches.get(this)?.();
+    outboxWatches.set(this, observeOutbox(synced => { if (synced && view.visible(this)) void this.refresh(); }));
   },
   onHide() { view.hide(this); discardVoice(); this.setData({ recent: [], loadFailed: false, voiceState:'idle' }); },
-  onUnload() { view.unload(this); discardVoice(); resetMediaDraft(this); resetTextSave(this); },
+  onUnload() {
+    view.unload(this); discardVoice(); resetMediaDraft(this); resetTextSave(this); accounts.delete(this);
+    outboxWatches.get(this)?.(); outboxWatches.delete(this);
+  },
   async refresh() {
     const account = sessionView();
     if (!account.profile || !view.visible(this)) return;
@@ -66,20 +74,24 @@ Page({
   },
   async save() {
     const account = sessionView();
-    if (!account.profile || this.data.busy || this.data.selecting || this.data.voiceState!=='idle'
+    if (!offlineScope() || this.data.busy || this.data.selecting || this.data.voiceState!=='idle'
       || (!this.data.text.trim() && !this.data.files.length)) return;
     const attempt = textSaveFor(this);
     this.setData({ busy: true });
     try {
-      const attachmentIds=await mediaDraft(this).prepare(account.revision,this.data.files,(id,state)=>{
-        if(sameTextSave(this,attempt)) this.setData({files:this.data.files.map(f=>f.id===id?{...f,state}:f)});
-      });
-      if (!sameTextSave(this, attempt)) return;
-      await attempt.submit(account.revision,{content:this.data.text,sourceType:attachmentIds.length?2:this.data.source,attachmentIds});
+      const { text, source, files } = this.data;
+      const current = () => sameTextSave(this, attempt);
+      const result = await saveNew(attempt, {content:text,sourceType:files.length?2:source}, files,
+        () => mediaDraft(this).prepare(account.revision,files,(id,state)=>{
+          if(current()) this.setData({files:this.data.files.map(f=>f.id===id?{...f,state}:f)});
+        }), current);
       if (!sameTextSave(this, attempt)) return;
       resetMediaDraft(this);
       this.setData(emptyDraft);
-      if (view.visible(this)) { notify('已收纳', true); void this.refresh(); }
+      if (view.visible(this)) {
+        notify(result === 'offline' ? '已存本机，待同步' : '已收纳', true);
+        if (result === 'online') void this.refresh();
+      }
     } catch (error) {
       if (sameTextSave(this, attempt)) {
         this.setData({ retry: attempt.canRetry() });
@@ -97,23 +109,23 @@ Page({
   },
   async captureImage() {
     if(this.data.busy||this.data.retry||this.data.selecting||this.data.voiceState!=='idle') return;
-    const {revision}=sessionView();
+    const attempt=textSaveFor(this);
     this.setData({selecting:true});
     try {
       const photos=await choosePhotos(9-this.data.files.filter(f=>f.kind==='image').length);
-      if(revision!==sessionView().revision) return;
+      if(!sameTextSave(this,attempt)) return;
       this.setData({files:[...this.data.files,...photos.map(f=>({id:f.id,kind:'image' as const,local:f.path,durationMs:0}))]});
     } catch(error) { if(view.visible(this)) showError(error); }
-    finally { if(revision===sessionView().revision)this.setData({selecting:false}); }
+    finally { if(sameTextSave(this,attempt))this.setData({selecting:false}); }
   },
   async captureVoice() {
     if(this.data.busy||this.data.retry||this.data.selecting) return;
     if(this.data.voiceState==='recording') {stopVoice();return;}
     if(this.data.voiceState!=='idle') return;
     if(this.data.files.some(f=>f.kind==='voice')) {notify('移除原语音后可重新录制');return;}
-    const {revision}=sessionView();
+    const attempt=textSaveFor(this);
     await startVoice((voiceState,clip)=>{
-      if(revision!==sessionView().revision) return;
+      if(!sameTextSave(this,attempt)) return;
       this.setData({voiceState,...(clip?{files:[...this.data.files,{id:clip.id,kind:'voice',local:clip.path,durationMs:clip.durationMs}]}:{})});
     });
   },

@@ -8,11 +8,11 @@
         <button size="mini" class="sb-button capture-action" hover-class="pressed" bindtap="captureImage" disabled="{{busy || retry}}"><sb-icon name="image" size="36" /><text>图片</text></button>
         <button size="mini" class="sb-button capture-action" hover-class="pressed" bindtap="paste" disabled="{{busy || retry}}"><sb-icon name="link" size="36" /><text>粘贴</text></button>
         <button size="mini" class="sb-button capture-action" hover-class="pressed" bindtap="captureVoice" disabled="{{busy || retry}}"><sb-icon name="mic" size="36" /><text>{{voiceState === 'recording' ? '停止' : (voiceState === 'idle' ? '语音' : '稍候')}}</text></button>
-        <button wx:if="{{authenticated}}" size="mini" class="sb-button send" hover-class="pressed" aria-label="{{retry ? '重试保存' : '保存收纳'}}" bindtap="save" disabled="{{(!text && !files.length) || busy || selecting || voiceState !== 'idle'}}" loading="{{busy}}"><sb-icon name="arrow-white" size="40" /></button>
+        <button wx:if="{{canSaveLocally}}" size="mini" class="sb-button send" hover-class="pressed" aria-label="{{retry ? '重试保存' : '保存收纳'}}" bindtap="save" disabled="{{(!text && !files.length) || busy || selecting || voiceState !== 'idle'}}" loading="{{busy}}"><sb-icon name="arrow-white" size="40" /></button>
         <button wx:else size="mini" class="sb-button api-primary capture-login" bindtap="login" disabled="{{selecting || voiceState !== 'idle'}}" hover-class="pressed">{{recovery === 'idle' ? '登录保存' : '恢复登录'}}</button>
       </view>
-      <text wx:if="{{!authenticated && recovery === 'idle'}}" class="capture-guest-note">先记下来，登录后再保存</text>
-      <button wx:if="{{authenticated && retry}}" size="mini" class="sb-button api-inline retry-action" hover-class="pressed" bindtap="abandonRetry" disabled="{{busy}}">放弃重试</button>
+      <text wx:if="{{!canSaveLocally && recovery === 'idle'}}" class="capture-guest-note">先记下来，登录后再保存</text>
+      <button wx:if="{{canSaveLocally && retry}}" size="mini" class="sb-button api-inline retry-action" hover-class="pressed" bindtap="abandonRetry" disabled="{{busy}}">放弃重试</button>
     </view>
     <block wx:if="{{authenticated}}">
       <button wx:if="{{loadFailed}}" size="mini" class="sb-button api-inline" bindtap="refresh" hover-class="pressed">重试加载</button>
