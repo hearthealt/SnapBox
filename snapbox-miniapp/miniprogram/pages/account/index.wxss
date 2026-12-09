@@ -1,9 +1,9 @@
 @import "../../styles/controls.wxss";
 
 .account-screen { box-sizing: border-box; width: 100%; max-width: 460px; margin: 0 auto; padding: 12px 16px 24px; }
-.account-fields, .account-checking { border: 1px solid #e4e6eb; border-radius: 14px; }
+.account-fields, .account-status { border: 1px solid #e4e6eb; border-radius: 14px; }
 .account-fields { overflow: hidden; }
-.account-checking { display: flex; align-items: center; min-height: 48px; padding: 0 14px; color: #555a64; font-size: 14px; }
+.account-status { display: flex; align-items: center; min-height: 48px; padding: 0 14px; color: #555a64; font-size: 14px; }
 .account-avatar-row { display: flex; align-items: center; min-height: 60px; padding: 0 6px 0 14px; }
 .sb-button.account-avatar { flex: 1; justify-content: space-between; gap: 12px; min-width: 0; min-height: 60px; padding-right: 8px; }
 .account-label { flex: none; color: #202126; font-size: 15px; font-weight: 600; }
@@ -15,12 +15,5 @@
 .account-name { flex: 1; min-width: 0; height: 48px; color: #202126; font-size: 16px; text-align: right; }
 .account-placeholder { color: #646973; font-size: 14px; }
 .account-error { display: block; margin: 8px 2px 0; color: #963b36; font-size: 13px; line-height: 1.4; overflow-wrap: anywhere; }
-.account-recovery { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; padding: 0 2px; color: #555a64; font-size: 13px; }
-.sb-button.account-recover { flex: none; min-height: 44px; padding: 0 8px; color: #202126; font-weight: 600; }
 .sb-button.account-submit { width: 100%; min-height: 48px; margin-top: 12px; padding: 0 12px; border-radius: 12px; background: #202126; color: #fff; font-size: 16px; font-weight: 600; }
-/* 覆盖通用透明禁用样式：未填齐时是实底灰色，提交中仍能区分进度。 */
-button.sb-button.account-submit[disabled] { opacity: 1; background: #e5e8ed; color: #585f6a; }
-button.sb-button.account-submit.is-working[disabled] { background: #373a41; color: #fff; }
-.sb-button.account-existing { width: 100%; min-height: 44px; margin-top: 8px; border: 1px solid #e4e6eb; border-radius: 12px; background: #fff; color: #202126; font-size: 14px; font-weight: 600; }
-.account-documents { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; color: #555a64; font-size: 13px; }
-.account-documents navigator { display: flex; align-items: center; min-height: 44px; padding: 0 8px; }
+button.sb-button.account-submit[disabled] { background: #373a41; color: #fff; }

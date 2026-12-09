@@ -10,3 +10,4 @@
   <button wx:else size="mini" class="sb-button api-primary" bindtap="login" hover-class="pressed">去登录</button>
   <text wx:if="{{working || result}}" class="api-message" role="status">{{working || result}}</text>
 </view>
+<wechat-login id="wechat-login" />

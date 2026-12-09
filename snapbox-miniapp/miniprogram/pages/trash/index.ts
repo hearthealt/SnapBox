@@ -12,7 +12,7 @@ Page({
   onShow(){view.show(this,({profile},visible)=>{this.setData({authenticated:Boolean(profile),items:[],cursor:'',busy:false});if(visible&&profile)void this.refresh();});},
   onHide(){view.hide(this);this.setData({items:[],cursor:''});},
   onUnload(){view.unload(this);},
-  login(){goLogin();},
+  login(){return goLogin(this);},
   async onPullDownRefresh(){try{await this.refresh();}finally{wx.stopPullDownRefresh();}},
   onReachBottom(){if(this.data.cursor&&!this.data.loading&&!this.data.busy)void this.refresh(this.data.cursor);},
   async refresh(cursor?:unknown){

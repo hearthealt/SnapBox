@@ -18,3 +18,4 @@
   <view wx:else class="empty">回收站为空</view>
 </block>
 </view>
+<wechat-login id="wechat-login" />

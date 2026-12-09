@@ -66,3 +66,4 @@
 <page-container show="{{reminderForm}}" position="bottom" round="{{true}}" duration="{{200}}" overlay-style="background: rgba(22, 23, 27, .38);" bind:clickoverlay="closeReminder" bind:afterleave="finishReminderClose">
   <reminder-form wx:if="{{reminderMounted && record}}" at="{{record.remindAt || ''}}" zone-id="{{record.displayZone}}" repeat="{{record.reminderRepeat || 'once'}}" wechat-available="{{record.wechatAvailable}}" wechat-scheduled="{{record.wechatReminderStatus === 'PENDING' && (!record.reminderFirstAt || record.reminderFirstAt === record.remindAt)}}" busy="{{working}}" bind:submit="saveReminder" bind:dismiss="closeReminder" bind:clear="clearReminder" />
 </page-container>
+<wechat-login id="wechat-login" />

@@ -15,7 +15,7 @@
             bindtap="save" disabled="{{(!hasText && !files.length) || busy || selecting}}" loading="{{busy}}">
             <text wx:if="{{retry}}">重试</text><sb-icon wx:elif="{{!busy}}" name="{{(hasText || files.length) && !selecting ? 'arrow-white' : 'arrow'}}" size="40" />
           </button>
-          <button wx:else size="mini" class="sb-button api-primary capture-login" bindtap="login" disabled="{{selecting}}" hover-class="pressed">{{recovery === 'idle' ? '登录保存' : '恢复登录'}}</button>
+          <button wx:else size="mini" class="sb-button api-primary capture-login" bindtap="login" disabled="{{selecting}}" hover-class="pressed">{{recovery === 'idle' ? '微信登录' : '恢复登录'}}</button>
         </view>
       </view>
       <button wx:if="{{canSaveLocally && retry}}" size="mini" class="sb-button api-inline retry-action" hover-class="pressed" bindtap="abandonRetry" disabled="{{busy}}">放弃重试</button>
@@ -29,3 +29,4 @@
     </block>
   </view>
 </view>
+<wechat-login id="wechat-login" />

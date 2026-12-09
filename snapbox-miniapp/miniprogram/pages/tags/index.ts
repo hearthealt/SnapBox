@@ -11,7 +11,7 @@ Page({
   onShow(){view.show(this,({profile},visible)=>{this.setData({authenticated:Boolean(profile),tags:[],editing:false,busy:false});if(visible&&profile)void this.refresh();});},
   onHide(){view.hide(this);this.setData({tags:[],editing:false});},
   onUnload(){view.unload(this);},
-  login(){goLogin();},
+  login(){return goLogin(this);},
   async onPullDownRefresh(){try{await this.refresh();}finally{wx.stopPullDownRefresh();}},
   async refresh(){
     const {revision,profile}=sessionView();if(!profile)return;

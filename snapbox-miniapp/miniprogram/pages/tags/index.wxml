@@ -26,3 +26,4 @@
   <view wx:elif="{{!editing}}" class="empty">暂无标签</view>
 </block>
 </view>
+<wechat-login id="wechat-login" />

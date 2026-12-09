@@ -1,10 +1,6 @@
 <view class="subscreen account-screen">
-  <view wx:if="{{recovery === 'checking'}}" class="sheet account-checking" role="status">正在恢复登录</view>
+  <view wx:if="{{!signedIn}}" class="sheet account-status" role="status">请先登录</view>
   <form bindsubmit="confirm" wx:else>
-    <view wx:if="{{recovery === 'retry'}}" class="account-recovery">
-      <text role="status">暂未恢复登录</text>
-      <button size="mini" class="sb-button account-recover" bindtap="retrySession" disabled="{{working}}" hover-class="pressed">恢复登录</button>
-    </view>
     <view class="sheet account-fields">
       <view class="account-avatar-row">
         <button size="mini" class="sb-button account-avatar" open-type="chooseAvatar" bindchooseavatar="chooseAvatar"
@@ -29,14 +25,8 @@
           bindinput="updateNickname" bindblur="updateNickname" bindconfirm="updateNickname" confirm-type="done" />
       </view>
     </view>
-    <text wx:if="{{error || nicknameError}}" class="account-error" role="alert">{{error || nicknameError}}</text>
-    <button size="mini" class="sb-button account-submit {{working && !usingSavedProfile ? 'is-working' : ''}}" form-type="submit"
-      disabled="{{working || (!signedIn && (!selectedAvatar || !nicknameReady))}}" loading="{{working && !usingSavedProfile}}" hover-class="pressed">{{working && !usingSavedProfile ? (signedIn ? '保存中' : '登录中') : (signedIn ? '保存资料' : '首次登录')}}</button>
-    <button wx:if="{{!signedIn}}" size="mini" class="sb-button account-existing" bindtap="loginExisting"
-      disabled="{{working}}" loading="{{usingSavedProfile}}" hover-class="pressed">{{usingSavedProfile ? '登录中' : '已有账号登录'}}</button>
-    <view class="account-documents" wx:if="{{!signedIn && !working}}">
-      <navigator url="/pages/settings/document?kind=terms" hover-class="pressed">用户协议</navigator>
-      <navigator url="/pages/settings/document?kind=privacy" hover-class="pressed">隐私政策</navigator>
-    </view>
+    <text wx:if="{{error}}" class="account-error" role="alert">{{error}}</text>
+    <button size="mini" class="sb-button account-submit" form-type="submit" disabled="{{working}}" loading="{{working}}"
+      hover-class="pressed">{{working ? '保存中' : '保存资料'}}</button>
   </form>
 </view>

@@ -55,6 +55,7 @@
     "voice-capture": "/components/voice-capture/index",
     "voice-clip": "/components/voice-clip/index",
     "attachment-strip": "/components/attachment-strip/index",
-    "reminder-form": "/components/reminder-form/index"
+    "reminder-form": "/components/reminder-form/index",
+    "wechat-login": "/components/wechat-login/index"
   }
 }

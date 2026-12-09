@@ -298,42 +298,38 @@ test('详情提醒区整行可编辑，窄屏可同时放下时间和最长的�
   assert.ok((fixed + 8 * time) * 320 / 750 + 2 <= 320);
 });
 
-test('首次登录校验资料且已有账号可直接登录；游客保留捕获区和收纳空态', () => {
+test('三页登录原地验证，只有缺资料时显示头像和可选昵称步骤', () => {
   const profile = readFileSync(fileAt(root, 'pages/account/index.wxml'), 'utf8');
   assert.match(profile, /<form bindsubmit="confirm" wx:else>/);
   assert.match(profile, /open-type="chooseAvatar" bindchooseavatar="chooseAvatar"/);
   assert.match(profile, /name="nickname" type="nickname"/);
-  assert.match(profile, /class="account-avatar-row"[\s\S]*bindchooseavatar="chooseAvatar"[\s\S]*class="account-name-field"/);
-  assert.match(profile, /bindinput="updateNickname" bindblur="updateNickname" bindconfirm="updateNickname"/);
-  assert.match(profile, /wx:if="\{\{recovery === 'retry'\}\}" class="account-recovery"[\s\S]*bindtap="retrySession"/);
-  assert.match(profile, /form-type="submit"\s+disabled="\{\{working \|\| \(!signedIn && \(!selectedAvatar \|\| !nicknameReady\)\)\}\}"/);
-  const existing = profile.match(/<button\b[^>]*bindtap="loginExisting"[^>]*>/)?.[0];
-  assert.ok(existing);
-  assert.match(existing, /wx:if="\{\{!signedIn\}\}"/);
-  assert.match(existing, /disabled="\{\{working\}\}"/);
-  assert.doesNotMatch(existing, /form-type|nicknameReady|selectedAvatar/);
-  assert.match(profile, /已有账号登录/);
-  assert.match(profile, /首次登录/);
-  assert.doesNotMatch(profile, /选填/);
-  const profileStyle = 'pages/account/index.wxss';
-  assert.equal(rule(profileStyle, '.account-avatar-row').display, 'flex');
-  assert.equal(rule(profileStyle, '.account-name')['min-width'], '0');
-  assert.ok(parseFloat(rule(profileStyle, '.sb-button.account-avatar')['min-height']) >= 44);
-  assert.ok(parseFloat(rule(profileStyle, '.sb-button.account-submit')['min-height']) >= 44);
-  assert.equal(rule(profileStyle, '.sb-button.account-submit').width, '100%');
-  assert.ok(parseFloat(rule(profileStyle, '.sb-button.account-existing')['min-height']) >= 44);
+  assert.doesNotMatch(profile, /首次登录|已有账号登录|bindtap="login/);
+  const login = readFileSync(fileAt(root, 'components/wechat-login/index.wxml'), 'utf8');
+  assert.match(login, /wx:if="\{\{step === 'avatar'\}\}"[^>]*open-type="chooseAvatar" bindchooseavatar="pickAvatar"/);
+  assert.match(login, /<form wx:else bindsubmit="submit" class="login-form">/);
+  assert.match(login, /type="nickname"[^>]*placeholder="\{\{suggestedNickname\}\}"/);
+  assert.match(login, /form-type="submit" disabled="\{\{saving\}\}"/);
+  const loginStyle = 'components/wechat-login/index.wxss';
+  const card = rule(loginStyle, '.login-card');
+  const minHeight = card['min-height'].match(/^min\((\d+)px, 100%\)$/);
+  assert.ok(Number(minHeight?.[1]) >= 300 && card['overflow-y'] === 'auto');
+  assert.equal(rule(loginStyle, '.login-card.with-keyboard')['min-height'], '0');
+  assert.equal(rule(loginStyle, '.with-keyboard .sb-button.login-repick').display, 'none');
+  assert.ok(parseFloat(rule(loginStyle, '.login-portrait-stub').width) >= 72);
+  assert.equal(rule(loginStyle, '.login-name').width, '100%');
+  assert.ok(parseFloat(rule(loginStyle, '.sb-button.login-done')['min-height']) >= 44);
   const home = readFileSync(fileAt(root, 'pages/index/index.wxml'), 'utf8');
   assert.match(home, /<textarea class="capture-text"/);
-  assert.match(home, /登录保存/);
   const inbox = readFileSync(fileAt(root, 'pages/records/index.wxml'), 'utf8');
   assert.match(inbox, /wx:if="\{\{!authenticated\}\}" class="sheet guest-inbox"/);
   assert.match(inbox, /bindtap="capture"[^>]*>先记一条/);
-  // 恢复登录只影响账号页资料，不应禁用各 Tab 的账号页入口。
   const mine = readFileSync(fileAt(root, 'pages/mine/index.wxml'), 'utf8');
   for (const markup of [home, inbox, mine]) {
     const entry = markup.match(/<button\b[^>]*bindtap="(?:login|account)"[^>]*>/)?.[0];
-    assert.ok(entry, '缺少账号页入口');
+    assert.ok(entry, '缺少登录入口');
     assert.doesNotMatch(entry, /disabled="[^"]*recovery/);
+    assert.match(markup, /微信登录/);
+    assert.match(markup, /<wechat-login id="wechat-login"\s*\/>/);
   }
 });
 

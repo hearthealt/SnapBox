@@ -142,25 +142,26 @@ test('失败不静默重试 wx.login；资料对不上时不建立会话', async
   assert.equal(auth.sessionView().profile, null);
 });
 
-test('已有账号登录等待服务端确认资料，不能合并到另一种登录方式', async () => {
+test('登录校验读取后端资料，取消后晚到的响应不建立会话', async () => {
   const ui = fixtureWx();
   const auth = await load('state/session.ts', true);
   const saved = {...fixtures.a, avatarPath: '/api/v1/user/profile/avatar'};
   let finish;
   ui.handle = (request, base) => request.path === '/api/v1/user/profile'
     ? new Promise((resolve) => { finish = resolve; }) : base();
-  const pending = auth.signIn('saved-profile');
-  assert.equal(auth.signIn('saved-profile'), pending);
-  await assert.rejects(auth.signIn(), /正在登录/);
+  const owner = {};
+  const pending = auth.beginProfileLogin(owner);
+  const canceled = assert.rejects(pending, /已取消/);
   await tick();
   assert.equal(ui.logins, 1);
   assert.equal(auth.sessionView().profile, null);
   assert.equal(ui.storage.size, 0);
+  auth.cancelProfileLogin(owner);
   finish(success(saved));
-  assert.deepEqual(await pending, saved);
-  assert.deepEqual(auth.sessionView().profile, saved);
-  assert.equal(ui.storage.get(SESSION_KEY).avatarPath, undefined);
-  await auth.signOut();
+  await canceled;
+  assert.equal(auth.sessionView().profile, null);
+  assert.equal(ui.storage.size, 0);
+  assert.equal(ui.calls.at(-1).path, '/api/v1/auth/logout');
 });
 
 test('同一会话的 401 会清会话，旧账号的晚到 401 不影响新账号', async () => {

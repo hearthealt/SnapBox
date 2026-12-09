@@ -37,3 +37,4 @@
     <button wx:if="{{retry}}" size="mini" class="sb-button api-inline" disabled="{{busy}}" bindtap="abandonRetry" hover-class="pressed">放弃重试</button>
   </block>
 </view>
+<wechat-login id="wechat-login" />

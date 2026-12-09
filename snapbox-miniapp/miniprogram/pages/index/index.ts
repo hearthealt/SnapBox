@@ -151,7 +151,7 @@ Page({
     mediaDraft(this).remove(sessionView().revision,event.detail.id);
     this.setData({files:this.data.files.filter(f=>f.id!==event.detail.id)});
   },
-  login() { goLogin(); },
+  login() { return goLogin(this); },
   open(event: MiniEvent<{ id: string }>) { if (sessionView().profile) detail(event.detail.id); },
   seeAll() { openInbox(); },
 });

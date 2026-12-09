@@ -18,3 +18,4 @@
   <view wx:if="{{!due.length && !upcoming.length}}" class="empty">暂无提醒</view>
 </block>
 </view>
+<wechat-login id="wechat-login" />

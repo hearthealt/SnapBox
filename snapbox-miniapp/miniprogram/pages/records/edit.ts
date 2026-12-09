@@ -198,5 +198,5 @@ Page({
     if(!sameTextSave(this,attempt)||this.data.busy)return;
     attempt.abandon();this.setData({retry:false});
   },
-  login(){goLogin();},
+  login(){return goLogin(this);},
 });

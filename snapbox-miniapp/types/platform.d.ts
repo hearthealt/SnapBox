@@ -11,7 +11,11 @@ declare function setTimeout(callback: () => void, delay?: number): number;
 declare function clearTimeout(timer: number): void;
 declare const console: { info(...args: unknown[]): void };
 
-interface PageContext<D> { data: D; setData(values: Partial<D>, callback?: () => void): void }
+interface PageContext<D> {
+  data: D;
+  setData(values: Partial<D>, callback?: () => void): void;
+  selectComponent<T>(selector: string): T | null;
+}
 declare function Page<D extends object, M extends object>(options: { data: D } & M & ThisType<PageContext<D> & M>): void;
 declare function App(options: { onLaunch?(): void; onShow?(): void; onHide?(): void }): void;
 type ComponentContext<P, D> = PageContext<P & D> & { triggerEvent(name: string, detail?: object): void };
@@ -20,7 +24,7 @@ declare function Component<P extends object, D extends object, M extends object>
   properties?: { [K in keyof P]-?: MiniProperty };
   data?: D;
   lifetimes?: { attached?(): void; detached?(): void } & ThisType<ComponentContext<P, D> & M>;
-  pageLifetimes?: { hide?(): void } & ThisType<ComponentContext<P, D> & M>;
+  pageLifetimes?: { show?(): void; hide?(): void } & ThisType<ComponentContext<P, D> & M>;
   observers?: Record<string, (...values: never[]) => void> & ThisType<ComponentContext<P, D> & M>;
   methods?: M & ThisType<ComponentContext<P, D> & M>;
 }): void;

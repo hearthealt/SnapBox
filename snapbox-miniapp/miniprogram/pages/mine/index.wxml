@@ -18,3 +18,4 @@
   </view>
   <button wx:if="{{signedIn || recovery === 'retry'}}" class="sb-button profile-logout" size="mini" hover-class="pressed" disabled="{{working}}" bindtap="logout">退出登录</button>
 </view>
+<wechat-login id="wechat-login" />

@@ -25,4 +25,20 @@ function load(relative, fresh = false) {
   return import(url.href);
 }
 
-module.exports = { load };
+async function mountLogin(page) {
+  let options;
+  global.Component = (definition) => { options = definition; };
+  try { await load('components/wechat-login/index.ts', true); }
+  finally { delete global.Component; }
+  const panel = { ...options.methods, data: structuredClone(options.data),
+    setData(patch) { Object.assign(this.data, patch); },
+    show() { options.pageLifetimes.show.call(this); },
+    hide() { options.pageLifetimes.hide.call(this); },
+    detach() { options.lifetimes.detached.call(this); },
+  };
+  options.lifetimes.attached.call(panel);
+  page.selectComponent = (selector) => selector === '#wechat-login' ? panel : null;
+  return panel;
+}
+
+module.exports = { load, mountLogin };

@@ -37,7 +37,7 @@ Page({
   onShow(){view.show(this,({profile})=>{this.setData({signedIn:Boolean(profile),...(!profile?empty:{})});});},
   onHide(){view.hide(this);},
   onUnload(){view.unload(this);tasks.delete(this);},
-  login(){goLogin();},
+  login(){return goLogin(this);},
   async exportZip(){
     const {profile,revision}=sessionView();
     if (!profile || tasks.has(this)) return;

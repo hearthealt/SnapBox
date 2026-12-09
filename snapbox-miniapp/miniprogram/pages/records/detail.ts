@@ -226,7 +226,7 @@ Page({
     };
     schedule(Math.max(REMINDER_CHECK_INTERVAL,startsAt-now));
   },
-  login(){goLogin();},
+  login(){return goLogin(this);},
   copyEntry(){ const item=details.get(this);if(item&&offlineScope())copyText(item.content||item.note); },
   share(){
     const item=details.get(this);if(!item||!offlineScope())return;

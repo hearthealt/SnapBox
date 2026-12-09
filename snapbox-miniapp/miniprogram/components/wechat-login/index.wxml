@@ -1,0 +1,35 @@
+<view wx:if="{{step}}" class="login-layer">
+  <view class="login-scrim" bindtap="close" catchtouchmove="preventScroll" />
+  <view wx:if="{{step === 'checking'}}" class="login-check" role="status">正在登录</view>
+  <view wx:else class="login-card {{keyboard ? 'with-keyboard' : ''}}" style="bottom: {{keyboard}}px; max-height: calc(100% - {{keyboard}}px)">
+    <view class="login-head">
+      <text>{{step === 'avatar' ? '设置头像' : '昵称（选填）'}}</text>
+      <button size="mini" class="sb-button login-close" bindtap="close" disabled="{{saving}}" hover-class="pressed" aria-label="取消登录"><sb-icon name="close" size="30" /></button>
+    </view>
+    <button wx:if="{{step === 'avatar'}}" size="mini" class="sb-button login-pick" open-type="chooseAvatar" bindchooseavatar="pickAvatar" hover-class="pressed">
+      <view class="login-portrait-stub" aria-hidden="true">
+        <sb-icon name="tab-user" size="76" />
+        <view class="login-portrait-plus"><sb-icon name="plus-white" size="24" /></view>
+      </view>
+      <text>选择头像</text>
+    </button>
+    <form wx:else bindsubmit="submit" class="login-form">
+      <button wx:if="{{avatar}}" size="mini" class="sb-button login-repick" open-type="chooseAvatar" bindchooseavatar="pickAvatar"
+        disabled="{{saving}}" hover-class="pressed">
+        <image class="login-portrait" src="{{avatar}}" mode="aspectFill" aria-hidden="true" />
+        <text>更换头像</text><sb-icon name="edit" size="30" />
+      </button>
+      <view class="login-field">
+        <input name="nickname" type="nickname" class="login-name" value="{{nickname}}" placeholder="{{suggestedNickname}}" placeholder-class="login-default"
+          maxlength="64" disabled="{{saving}}" bindinput="updateNickname" bindblur="updateNickname" bindconfirm="updateNickname"
+          bindkeyboardheightchange="keyboardChange" adjust-position="{{false}}" confirm-type="done" aria-label="昵称，可留空使用默认昵称" />
+      </view>
+      <text wx:if="{{error}}" class="login-error" role="alert">{{error}}</text>
+      <button size="mini" class="sb-button login-done {{saving ? 'is-saving' : ''}}" form-type="submit" disabled="{{saving}}" loading="{{saving}}" hover-class="pressed">{{saving ? '保存中' : '完成登录'}}</button>
+    </form>
+    <view wx:if="{{!saving && !keyboard}}" class="login-documents">
+      <navigator url="/pages/settings/document?kind=terms" hover-class="pressed">用户协议</navigator>
+      <navigator url="/pages/settings/document?kind=privacy" hover-class="pressed">隐私政策</navigator>
+    </view>
+  </view>
+</view>

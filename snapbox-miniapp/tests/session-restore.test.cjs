@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { load } = require('./load-miniapp.cjs');
+const { load, mountLogin } = require('./load-miniapp.cjs');
 const { fixtureWx, fixtures, success, rejected, tick, SESSION_KEY } = require('./wx-fixture.cjs');
 
 async function mount(path, kind) {
@@ -47,7 +47,7 @@ test('重开小程序自动验证会话、展示已保存资料；短暂断网�
   const mine = await mount('pages/mine/index.ts', 'Page');
   const home = await mount('pages/index/index.ts', 'Page');
   const inbox = await mount('pages/records/index.ts', 'Page');
-  const account = await mount('pages/account/index.ts', 'Page');
+  const entry = await mountLogin(mine);
   ui.calls.length = 0;
   offline = true;
   app.onLaunch();
@@ -56,7 +56,6 @@ test('重开小程序自动验证会话、展示已保存资料；短暂断网�
   for (const page of [mine, home, inbox]) page.onShow();
   assert.equal(mine.data.recovery, 'checking');
   assert.equal(mine.data.signedIn, false);
-  mine.account();
   app.onShow();
   const request = reopened.restoreSession();
   assert.equal(reopened.restoreSession(), request);
@@ -64,16 +63,11 @@ test('重开小程序自动验证会话、展示已保存资料；短暂断网�
   assert.equal(mine.data.recovery, 'retry');
   assert.equal(ui.calls.length, 1);
   assert.equal(ui.storage.size, 1);
-  assert.deepEqual(ui.urls, ['/pages/account/index']);
+  assert.deepEqual(ui.urls, []);
 
-  account.onLoad();
-  account.onShow();
-  assert.equal(account.data.recovery, 'retry');
   offline = false;
-  account.retrySession();
-  // 用户返回「我的」后再展示头像，不测重复下载。
-  account.onHide();
-  account.onUnload();
+  await mine.account();
+  assert.equal(entry.data.step, '');
   assert.deepEqual(await reopened.restoreSession(), serverProfile);
   await tick();
   app.onShow();
@@ -86,12 +80,13 @@ test('重开小程序自动验证会话、展示已保存资料；短暂断网�
   assert.equal(uploads, 1);
   assert.equal(downloads, 1);
   assert.deepEqual(ui.calls.filter(({ path }) => path === '/api/v1/user/profile').map(({ method }) => method), ['GET', 'GET']);
-  assert.deepEqual(ui.urls, ['/pages/account/index']);
+  assert.deepEqual(ui.urls, []);
+  entry.detach();
   for (const page of [mine, home, inbox]) page.onUnload();
   assert.equal(await reopened.signOut(), true);
 });
 
-test('恢复登录超时也能打开各入口；手动登录校验资料，重试恢复不覆盖原资料', async (t) => {
+test('恢复登录超时可原地重试；新登录失败保留旧凭证并可恢复', async (t) => {
   const ui = fixtureWx();
   const first = await load('state/session.ts', true);
   await first.signIn();
@@ -100,7 +95,7 @@ test('恢复登录超时也能打开各入口；手动登录校验资料，重�
   const home = await mount('pages/index/index.ts', 'Page');
   const inbox = await mount('pages/records/index.ts', 'Page');
   const mine = await mount('pages/mine/index.ts', 'Page');
-  const account = await mount('pages/account/index.ts', 'Page');
+  const entry = await mountLogin(home);
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const originalRequest = wx.request;
   let hangingRequest;
@@ -116,40 +111,34 @@ test('恢复登录超时也能打开各入口；手动登录校验资料，重�
   ui.clipboard = '恢复中也能粘贴';
   await home.paste();
   assert.equal(home.data.text, ui.clipboard);
-  home.login();
-  inbox.login();
-  mine.account();
+  const clicked = home.login();
+  assert.equal(entry.data.step, 'checking');
+  assert.deepEqual(ui.urls, []);
+  entry.close();
   mine.openMenu({ currentTarget: { dataset: { id: 'settings' } } });
-  assert.deepEqual(ui.urls, ['/pages/account/index', '/pages/account/index', '/pages/account/index', '/pages/settings/index']);
-
-  account.onLoad();
-  account.onShow();
-  assert.equal(account.data.recovery, 'checking');
+  assert.deepEqual(ui.urls, ['/pages/settings/index']);
   t.mock.timers.tick(5000);
   assert.equal(await restore, null);
+  await clicked;
   assert.equal(aborted, 1);
-  assert.equal(account.data.recovery, 'retry');
+  assert.equal(home.data.recovery, 'retry');
   assert.deepEqual(ui.storage.get(SESSION_KEY), cached);
   assert.equal(ui.logins, 1);
 
   wx.request = originalRequest;
-  // 恢复超时也不能跳过资料发起新登录；手动登录失败不能丢掉原凭证。
-  await account.confirm({ detail: { value: { nickname: '' } } });
-  assert.match(account.data.error, /选择头像并填写昵称/);
-  assert.equal(ui.logins, 1);
-  ui.handle = (req, base) => req.path === '/api/v1/auth/wechat' ? rejected(503, 50300) : base();
-  account.chooseAvatar({ detail: { avatarUrl: 'wxfile://tmp_retry_avatar.png' } });
-  account.updateNickname({ detail: { value: '还未保存的昵称' } });
-  await account.confirm({ detail: { value: { nickname: account.data.nickname } } });
-  assert.match(account.data.error, /暂不可用/);
+  // 主动点击可以先尝试恢复，再发起新登录；失败不能丢掉原凭证。
+  ui.handle = (req, base) => req.path === '/api/v1/user/profile' ? undefined
+    : req.path === '/api/v1/auth/wechat' ? rejected(503, 50300) : base();
+  await home.login();
+  assert.match(ui.toasts.at(-1), /暂不可用/);
   assert.deepEqual(ui.storage.get(SESSION_KEY), cached);
   assert.equal(ui.uploads.length, 0);
   ui.handle = undefined;
-  account.retrySession();
+  await home.login();
   assert.deepEqual(await reopened.restoreSession(), fixtures.a);
-  assert.equal(account.data.signedIn, true);
-  assert.equal(account.data.nickname, fixtures.a.nickname);
-  assert.equal(account.data.selectedAvatar, '');
+  assert.equal(mine.data.signedIn, true);
+  assert.equal(mine.data.nickname, fixtures.a.nickname);
+  assert.equal(entry.data.step, '');
   assert.equal(ui.logins, 2, '恢复原凭证不再调用 wx.login');
   assert.equal(reopened.sessionView().recovery, 'idle');
   assert.equal(reopened.sessionView().profile.nickname, fixtures.a.nickname);
@@ -158,7 +147,8 @@ test('恢复登录超时也能打开各入口；手动登录校验资料，重�
   hangingRequest.success({ statusCode: 200, data: success(fixtures.b).envelope });
   await tick();
   assert.equal(reopened.sessionView().profile.id, fixtures.a.id);
-  for (const page of [home, inbox, mine, account]) page.onUnload();
+  entry.detach();
+  for (const page of [home, inbox, mine]) page.onUnload();
   await reopened.signOut();
 });
 

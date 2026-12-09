@@ -2,12 +2,15 @@ import { loginFromWechat, readAccount, removeAccount, revokeAccount, updateAccou
 import type { Profile, ProfileChange } from '../api/auth';
 import { ApiError, downloadFile, protocolError, request, uploadFile } from '../api/http';
 import type { RequestOptions } from '../api/http';
+import { localAvatar, nicknameError } from '../model/profile';
 import { clearCredential, currentSessionScope, readCredential, saveCredential } from './session-cache';
 import type { SessionCredential } from './session-cache';
 
 interface Session extends SessionCredential { profile: Profile }
 export type RecoveryState = 'idle' | 'checking' | 'retry';
-type SignInMode = 'standard' | 'saved-profile';
+interface VerifiedLogin { revision: number; account: Session }
+export interface ProfileSetup { needsAvatar: boolean; suggestedNickname: string }
+interface ProfileLogin { owner: object; verified?: VerifiedLogin; saving?: boolean }
 export interface SessionView {
   readonly profile: Profile | null;
   readonly revision: number;
@@ -19,7 +22,8 @@ let session: Session | null = null;
 let revision = 0;
 let recovery: RecoveryState = 'idle';
 let restoreTask: Promise<Profile | null> | undefined;
-let signInTask: { mode: SignInMode; promise: Promise<Profile> } | undefined;
+let signInTask: Promise<Profile> | undefined;
+let profileLogin: ProfileLogin | undefined;
 let signOutTask: Promise<boolean> | undefined;
 const observers = new Set<(view: SessionView) => void>();
 
@@ -72,7 +76,7 @@ export function offlineScope(): OfflineScope | null {
 
 export function restoreSession(): Promise<Profile | null> {
   const current = active();
-  if (current || signInTask || signOutTask) return Promise.resolve(current?.profile ?? null);
+  if (current || signInTask || profileLogin || signOutTask) return Promise.resolve(current?.profile ?? null);
   if (restoreTask) return restoreTask;
   const cached = cachedCredential();
   if (!cached) {
@@ -107,42 +111,133 @@ export function restoreSession(): Promise<Profile | null> {
   return task;
 }
 
-export function signIn(mode: SignInMode = 'standard'): Promise<Profile> {
+function discardLogin(account: Session): void {
+  void revokeAccount(account.origin, account.token).catch(() => { /* 无法撤销时由服务端到期清理。 */ });
+}
+
+async function verifyLogin(): Promise<VerifiedLogin> {
+  const before = revision, scope = currentSessionScope();
+  const issued = await loginFromWechat(scope.origin);
+  const credential = { ...scope, token: issued.token, expiresAt: issued.expiresAt, userId: issued.user.id };
+  try {
+    const profile = await readAccount(scope.origin, issued.token);
+    if (profile.id !== credential.userId) throw protocolError();
+    const verified = { revision: before, account: { ...credential, profile } };
+    assertLoginCurrent(verified);
+    return verified;
+  } catch (error) {
+    discardLogin({ ...credential, profile: issued.user });
+    throw error;
+  }
+}
+
+function assertLoginCurrent({ revision: before, account }: VerifiedLogin): void {
+  if (revision !== before || account.expiresAt <= Date.now()) throw new ApiError('session', '登录状态已变化，请重试');
+  const scope = currentSessionScope();
+  if (scope.appId !== account.appId || scope.envVersion !== account.envVersion || scope.origin !== account.origin) {
+    throw new ApiError('session', '登录环境已变化，请重试');
+  }
+}
+
+function activateLogin(verified: VerifiedLogin): Profile {
+  assertLoginCurrent(verified);
+  const { profile, ...credential } = verified.account;
+  saveCredential(credential);
+  replace(verified.account);
+  return profile;
+}
+
+function guardSignIn(): void {
+  if (signOutTask) throw new ApiError('session', '正在退出，请稍后再试');
+  if (recovery === 'checking') throw new ApiError('session', '正在恢复登录，请稍后再试');
+  if (signInTask) throw new ApiError('session', '正在登录，请稍后再试');
+}
+
+export function signIn(): Promise<Profile> {
   const current = active();
   if (current) return Promise.resolve(current.profile);
-  if (signInTask) {
-    if (signInTask.mode === mode) return signInTask.promise;
-    return Promise.reject(new ApiError('session', '正在登录，请稍后再试'));
-  }
-  if (signOutTask) return Promise.reject(new ApiError('session', '正在退出，请稍后再试'));
-  if (recovery === 'checking') return Promise.reject(new ApiError('session', '正在恢复登录，请稍后再试'));
-  // 恢复失败时允许用户主动登录；新登录验证成功以前仍保留旧凭证供重试。
-  const before = revision;
-  // 合并登录按钮的重复点击，同一个微信 code 不会被交换两次。
+  if (signInTask) return signInTask;
+  if (profileLogin) return Promise.reject(new ApiError('session', '正在登录，请稍后再试'));
   const task = (async () => {
-    const scope = currentSessionScope();
-    const issued = await loginFromWechat(scope.origin);
-    let profile: Profile;
-    try {
-      profile = await readAccount(scope.origin, issued.token);
-      if (revision !== before) throw new ApiError('session', '登录状态已变化');
-      if (profile.id !== issued.user.id || issued.expiresAt <= Date.now()) throw protocolError();
-      // 只有服务端确认当前微信账号的资料已保存，才能走已有账号入口。
-      if (mode === 'saved-profile' && (!profile.avatarPath || !profile.nickname.trim())) {
-        throw new ApiError('session', '还未设置头像或昵称，请先完善资料，再点「首次登录」');
-      }
-    } catch (error) {
-      // 未通过确认的令牌不进入本机会话；仅尝试撤销本次签发的令牌。
-      void revokeAccount(scope.origin, issued.token).catch(() => { /* 未能撤销时由服务端到期清理。 */ });
-      throw error;
-    }
-    const credential = { ...scope, token: issued.token, expiresAt: issued.expiresAt, userId: profile.id };
-    saveCredential(credential);
-    replace({ ...credential, profile });
-    return profile;
-  })().finally(() => { if (signInTask?.promise === task) signInTask = undefined; });
-  signInTask = { mode, promise: task };
+    guardSignIn();
+    const verified = await verifyLogin();
+    try { return activateLogin(verified); }
+    catch (error) { discardLogin(verified.account); throw error; }
+  })().finally(() => { if (signInTask === task) signInTask = undefined; });
+  signInTask = task;
   return task;
+}
+
+function suggestedNickname(profile: Profile): string {
+  const nickname = profile.nickname.trim();
+  // 服务端建号时的占位名不当作用户填过的昵称；编号保留字符串精度。
+  return nickname && nickname !== '收纳用户' ? nickname : '收纳用户_' + profile.id;
+}
+
+function cancelLogin(flow: ProfileLogin): void {
+  if (profileLogin !== flow) return;
+  profileLogin = undefined;
+  if (flow.verified) discardLogin(flow.verified.account);
+}
+
+export function cancelProfileLogin(owner: object): void {
+  if (profileLogin?.owner === owner) cancelLogin(profileLogin);
+}
+
+export function hasProfileLogin(owner: object): boolean { return profileLogin?.owner === owner; }
+
+/** 资料缺失时仅暂存已验证的令牌，不让其他页面进入登录态，也不写本机凭证。 */
+export async function beginProfileLogin(owner: object): Promise<ProfileSetup | null> {
+  if (active()) return null;
+  guardSignIn();
+  // 换到其他 Tab 点击登录时，不打断已发出的首次资料保存。
+  if (profileLogin?.saving) throw new ApiError('session', '正在保存资料，请稍后再试');
+  if (profileLogin) cancelLogin(profileLogin);
+  const flow: ProfileLogin = { owner };
+  profileLogin = flow;
+  try {
+    const verified = await verifyLogin();
+    if (profileLogin !== flow) {
+      discardLogin(verified.account);
+      throw new ApiError('session', '本次登录已取消');
+    }
+    flow.verified = verified;
+    const profile = verified.account.profile;
+    if (profile.avatarPath && profile.nickname.trim()) {
+      activateLogin(verified);
+      if (profileLogin === flow) profileLogin = undefined;
+      return null;
+    }
+    return { needsAvatar: !profile.avatarPath, suggestedNickname: suggestedNickname(profile) };
+  } catch (error) {
+    cancelLogin(flow);
+    throw error;
+  }
+}
+
+export async function finishProfileLogin(owner: object, avatarFile: string, nickname: string): Promise<void> {
+  const flow = profileLogin, verified = flow?.verified;
+  if (!flow || flow.owner !== owner || !verified || flow.saving) throw new ApiError('session', '请重新开始微信登录');
+  const account = verified.account;
+  try { assertLoginCurrent(verified); }
+  catch (error) { cancelLogin(flow); throw error; }
+  const avatar = localAvatar(avatarFile);
+  if (!account.profile.avatarPath && !avatar) throw new Error('请先选择头像');
+  const name = nickname.trim() || suggestedNickname(account.profile);
+  const error = nicknameError(name);
+  if (error) throw new Error(error);
+  flow.saving = true;
+  try {
+    const profile = await updateAccount(account.origin, account.token, { avatarFile: avatar, nickname: name });
+    if (profileLogin !== flow) throw new ApiError('session', '本次登录已取消');
+    if (profile.id !== account.userId || !profile.avatarPath || !profile.nickname.trim()) throw protocolError();
+    try { activateLogin({ ...verified, account: { ...account, profile } }); }
+    catch (error) { cancelLogin(flow); throw error; }
+    if (profileLogin === flow) profileLogin = undefined;
+  } catch (error) {
+    if (error instanceof ApiError && error.status === 401) cancelLogin(flow);
+    throw error;
+  } finally { flow.saving = false; }
 }
 
 /** true 表示服务端确认退出或会话原本无效；网络失败也立即清除本机登录。 */
@@ -157,6 +252,7 @@ export function signOut(): Promise<boolean> {
   // 晚到的恢复或登录结果不得重新建立已退出的会话。
   restoreTask = undefined;
   signInTask = undefined;
+  if (profileLogin) cancelLogin(profileLogin);
   forgetSession();
   return signOutTask ?? Promise.resolve(true);
 }

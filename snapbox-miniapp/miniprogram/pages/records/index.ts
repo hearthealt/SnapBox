@@ -371,5 +371,5 @@ Page({
   },
   create() { if (offlineScope()) editor(); },
   capture() { wx.switchTab({ url: '/pages/index/index' }); },
-  login() { goLogin(); },
+  login() { return goLogin(this); },
 });

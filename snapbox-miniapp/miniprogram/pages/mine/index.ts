@@ -1,5 +1,5 @@
 import { ask, notify } from '../../platform/actions';
-import { goLogin, openPage } from '../../platform/routes';
+import { editAccount, goLogin, openPage } from '../../platform/routes';
 import { PageView } from '../../state/page-view';
 import { clearOfflineLibrary } from '../../state/offline-cache';
 import type { RecoveryState } from '../../state/session';
@@ -28,7 +28,11 @@ Page({
   },
   onHide() { view.hide(this); },
   onUnload() { view.unload(this); },
-  account() { if (!this.data.working) goLogin(); },
+  account() {
+    if (this.data.working) return;
+    if (this.data.signedIn) editAccount();
+    else return goLogin(this);
+  },
   avatarError() { this.setData({ avatar: '' }); },
   async logout() {
     if ((!this.data.signedIn && this.data.recovery !== 'retry') || this.data.working) return;
@@ -55,11 +59,11 @@ Page({
       case 'tags':
       case 'reminders':
       case 'trash':
-        if(!this.data.signedIn){goLogin();return;}
+        if(!this.data.signedIn)return goLogin(this);
         openPage('/pages/'+item.id+'/index');
         break;
       case 'export':
-        if(!this.data.signedIn){goLogin();return;}
+        if(!this.data.signedIn)return goLogin(this);
         openPage('/pages/backup/index');
     }
   },
