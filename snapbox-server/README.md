@@ -49,7 +49,7 @@ java -jar target/snapbox-server-1.0.0.jar
 
 使用 [GitHub Actions 或 Ubuntu 构建脚本](recognition-runtime/README.md#构建-ubuntu-2404-x64-内置-jar) 生成 `snapbox-server-1.0.0-linux-x64.jar`，不动 Windows 开发包。安装引擎和编译只在构建机做，目标服务器第一次启动校验解包，不联网取识别文件。
 
-在服务器让 `.env` 和 JAR 同目录，先 `cd` 到该目录，再执行 `java -jar snapbox-server-1.0.0-linux-x64.jar`；`systemd` 使用同一 `WorkingDirectory`。`.env` 不进包，不填 Windows 引擎路径；Java 21、MySQL 和私有媒体目录仍要配置。详见 [Ubuntu 部署](recognition-runtime/README.md#部署-ubuntu-2404-x64-内置-jar)。
+把 [Ubuntu 生产 `.env` 模板](deploy/ubuntu-24.04-x64/.env.example) 复制到服务器 JAR 同目录，重命名为 `.env`，填好 MySQL、微信登录凭据和游标签名密钥。内置 JAR 不填 `SNAPBOX_*_EXECUTABLE` 或 `SNAPBOX_WHISPER_MODEL`；这些是外部引擎的覆盖项，不是启动时自动回填的配置。先 `cd` 到 JAR 所在目录，再执行 `java -jar snapbox-server-1.0.0-linux-x64.jar`；`systemd` 使用同一 `WorkingDirectory`。详见 [Ubuntu 部署](recognition-runtime/README.md#部署-ubuntu-2404-x64-内置-jar)。
 
 ## 后端分层
 

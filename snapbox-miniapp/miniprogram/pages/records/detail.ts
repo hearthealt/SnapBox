@@ -5,8 +5,8 @@ import { changeRecord, listTags, readRecord, trashRecord } from '../../api/recor
 import type { TextDetail, WechatReminderStatus } from '../../api/records';
 import { friendlyTime, STATUS, TYPES } from '../../model/record';
 import { reminderRepeatOf, repeatLabel } from '../../model/reminder';
-import { albumAvailable, saveToAlbum } from '../../platform/album';
 import { ask, copyText, notify, pick, showError } from '../../platform/actions';
+import { showImageMenu } from '../../platform/image-menu';
 import { backToInbox, editor, goLogin } from '../../platform/routes';
 import { requestReminderSubscription } from '../../platform/reminder-subscription';
 import { shareRecordText } from '../../platform/share';
@@ -19,7 +19,7 @@ import { offlineScope, sessionView } from '../../state/session';
 
 const view=new PageView();
 const details=new WeakMap<object,TextDetail>();
-const albumSaves=new WeakMap<object,object>();
+const imageMenus=new WeakMap<object,object>();
 const consentDraft=new WeakMap<object,{item:TextDetail;at:string;templateId:string}>();
 const reminderChecks=new WeakMap<object,{timer?:TimerId}>();
 interface RecognitionWatch {id:string;revision:number;signature:string;busy:boolean;timer?:TimerId;items:Recognition[]}
@@ -37,18 +37,19 @@ const label:Record<string,string>={url:'链接',phone:'电话',address:'地址',
 const empty={record:null as (TextDetail&{icon:string;timestamp:string;displayZone:string;statusLabel:string;reminderLabel:string;wechatLabel:string;wechatAvailable:boolean;attachmentLayout:'gallery'|'cover'})|null,
   files:[] as DraftFile[],labels:[] as string[],recognized:[] as {key:string;value:string;label:string}[],
   loading:false,error:'',retry:false,working:false,reminderForm:false,reminderMounted:false,offlineCopy:false,pendingAction:'',
-  textRows:[] as RecognitionRow[],textBusy:false,textError:false,textOpen:''};
+  textRows:[] as RecognitionRow[],textBusy:false,textError:false,textOpen:'',preparingPhoto:''};
 
 Page({
-  data:{albumSaving:'',...empty,id:'',authenticated:false},
+  data:{...empty,id:'',authenticated:false},
   onLoad(query:{id?:string}){this.setData({id:query.id||''});},
   onShow(){view.show(this,({profile},visible)=>{
     const authenticated=Boolean(profile||offlineLibrary());
+    imageMenus.delete(this);
     this.stopReminderCheck();this.stopTextCheck();details.delete(this);consentDraft.delete(this);this.setData({...empty,authenticated});
     if(visible&&authenticated)void this.refresh();
   });},
-  onHide(){view.hide(this);this.stopReminderCheck();this.stopTextCheck();details.delete(this);consentDraft.delete(this);this.setData(empty);},
-  onUnload(){view.unload(this);this.stopReminderCheck();this.stopTextCheck();details.delete(this);consentDraft.delete(this);},
+  onHide(){view.hide(this);imageMenus.delete(this);this.stopReminderCheck();this.stopTextCheck();details.delete(this);consentDraft.delete(this);this.setData(empty);},
+  onUnload(){view.unload(this);imageMenus.delete(this);this.stopReminderCheck();this.stopTextCheck();details.delete(this);consentDraft.delete(this);},
   async onPullDownRefresh(){
     try{if(!this.data.loading&&!this.data.working&&!this.data.reminderMounted)await this.refresh();}
     finally{wx.stopPullDownRefresh();}
@@ -233,29 +234,33 @@ Page({
   },
   edit(){if(details.has(this)&&!this.data.loading&&!this.data.working&&!pendingChange(this.data.id))editor(this.data.id);},
   async openMedia(event:MiniEvent<{id:string}>){
-    const file=this.data.files.find(f=>f.id===event.detail.id),{revision}=sessionView();if(!file)return;
+    const file=this.data.files.find(f=>f.id===event.detail.id),{revision}=sessionView();if(!file||imageMenus.has(this))return;
     const visible=()=>view.visible(this)&&sessionView().revision===revision&&this.data.files.some(f=>f.id===file.id);
     try{
-      if(file.kind==='image')await openImage(file,visible,this.data.offlineCopy||isKnownOffline());
+      if(file.kind==='image')await openImage(file,visible,this.data.offlineCopy||isKnownOffline(),true);
       else if(file.remote){const local=await readMedia(revision,file.remote,this.data.offlineCopy||isKnownOffline());if(visible())this.setData({files:this.data.files.map(f=>f.id===file.id?{...f,local}:f)});}
     }catch(error){if(visible())showError(error);}
   },
-  async savePhoto(event:MiniEvent<{id:string}>){
+  async openPhotoMenu(event:MiniEvent<{id:string}>){
     const file=this.data.files.find(f=>f.id===event.detail.id);
     const {revision}=sessionView(), recordId=details.get(this)?.id;
-    if(!offlineScope()||!recordId||file?.kind!=='image'||!file.remote||albumSaves.has(this)||!view.visible(this))return;
-    if(!albumAvailable()){notify('当前微信不支持保存到相册');return;}
+    if(!offlineScope()||!recordId||file?.kind!=='image'||!file.local||!file.remote||imageMenus.has(this)||!view.visible(this))return;
     const ticket={}, path=file.remote;
-    const live=()=>view.visible(this)&&sessionView().revision===revision&&details.get(this)?.id===recordId
-      &&this.data.files.some(f=>f.id===file.id&&f.remote===path);
-    albumSaves.set(this,ticket);this.setData({albumSaving:file.id});
+    const live=()=>imageMenus.get(this)===ticket&&view.visible(this)&&sessionView().revision===revision
+      &&details.get(this)?.id===recordId&&this.data.files.some(f=>f.id===file.id&&f.remote===path);
+    imageMenus.set(this,ticket);this.setData({preparingPhoto:file.id});
     try {
-      // 下载原尺寸版本，不把界面用的缩略图写进相册。
+      // 长按只准备原图并打开菜单，不保存缩略图，也不直接写入相册。
       const local=await readMedia(revision,path,this.data.offlineCopy||isKnownOffline());
-      await saveToAlbum(local,live);
+      if(!live())return;
+      this.setData({preparingPhoto:''});
+      await showImageMenu(local,live);
     } catch(error){if(live())showError(error);}
     finally {
-      if(albumSaves.get(this)===ticket){albumSaves.delete(this);this.setData({albumSaving:''});}
+      if(imageMenus.get(this)===ticket){
+        imageMenus.delete(this);
+        if(this.data.preparingPhoto)this.setData({preparingPhoto:''});
+      }
     }
   },
   async recognizedAction(event:MiniEvent){

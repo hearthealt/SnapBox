@@ -1,0 +1,16 @@
+<view class="voice-bar {{state === 'recording' ? 'voice-live' : 'voice-pending'}}">
+  <button size="mini" class="sb-button voice-cancel" bindtap="cancel" hover-class="pressed" aria-label="取消录音">取消</button>
+  <view class="voice-status">
+    <block wx:if="{{state === 'recording'}}">
+      <view class="voice-dot" aria-hidden="true"></view>
+      <text class="voice-time" aria-label="{{'录音中 ' + time}}">{{time}}</text>
+    </block>
+    <block wx:else>
+      <view class="voice-wait" aria-hidden="true"></view>
+      <text>{{state === 'permission' ? '等待授权…' : (state === 'stopping' ? '生成语音…' : '准备录音…')}}</text>
+    </block>
+  </view>
+  <button wx:if="{{state === 'recording'}}" size="mini" class="sb-button voice-finish" bindtap="finish" hover-class="pressed" aria-label="完成录音并添加到草稿">
+    <view class="voice-stop" aria-hidden="true"></view><text>完成</text>
+  </button>
+</view>

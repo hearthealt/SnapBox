@@ -1,5 +1,6 @@
 @import "../../styles/controls.wxss";
 
-.voice-clip { display: inline-flex; align-items: center; margin-top: 10rpx; border-radius: 16rpx; background: #f4f4f6; }
-.sb-button.voice-play { min-height: 44px; min-width: 44px; gap: 10rpx; padding: 0 16rpx; font-size: 26rpx; font-variant-numeric: tabular-nums; }
-.sb-button.voice-remove { min-height: 44px; min-width: 44px; }
+:host { display: block; }
+.voice-clip { display: flex; align-items: center; border-radius: 12px; background: #edf0f2; }
+.sb-button.voice-play { flex: none; min-height: 44px; min-width: 44px; gap: 6px; padding: 0 11px; font-size: 13px; font-variant-numeric: tabular-nums; }
+.sb-button.voice-remove { flex: none; min-height: 44px; min-width: 44px; border-left: 1rpx solid #dce1e6; }

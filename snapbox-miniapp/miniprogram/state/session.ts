@@ -7,6 +7,7 @@ import type { SessionCredential } from './session-cache';
 
 interface Session extends SessionCredential { profile: Profile }
 export type RecoveryState = 'idle' | 'checking' | 'retry';
+type SignInMode = 'standard' | 'saved-profile';
 export interface SessionView {
   readonly profile: Profile | null;
   readonly revision: number;
@@ -18,7 +19,7 @@ let session: Session | null = null;
 let revision = 0;
 let recovery: RecoveryState = 'idle';
 let restoreTask: Promise<Profile | null> | undefined;
-let signInTask: Promise<Profile> | undefined;
+let signInTask: { mode: SignInMode; promise: Promise<Profile> } | undefined;
 let signOutTask: Promise<boolean> | undefined;
 const observers = new Set<(view: SessionView) => void>();
 
@@ -106,10 +107,13 @@ export function restoreSession(): Promise<Profile | null> {
   return task;
 }
 
-export function signIn(): Promise<Profile> {
+export function signIn(mode: SignInMode = 'standard'): Promise<Profile> {
   const current = active();
   if (current) return Promise.resolve(current.profile);
-  if (signInTask) return signInTask;
+  if (signInTask) {
+    if (signInTask.mode === mode) return signInTask.promise;
+    return Promise.reject(new ApiError('session', '正在登录，请稍后再试'));
+  }
   if (signOutTask) return Promise.reject(new ApiError('session', '正在退出，请稍后再试'));
   if (recovery === 'checking') return Promise.reject(new ApiError('session', '正在恢复登录，请稍后再试'));
   // 恢复失败时允许用户主动登录；新登录验证成功以前仍保留旧凭证供重试。
@@ -118,15 +122,26 @@ export function signIn(): Promise<Profile> {
   const task = (async () => {
     const scope = currentSessionScope();
     const issued = await loginFromWechat(scope.origin);
-    const profile = await readAccount(scope.origin, issued.token);
-    if (revision !== before) throw new ApiError('session', '登录状态已变化');
-    if (profile.id !== issued.user.id || issued.expiresAt <= Date.now()) throw protocolError();
+    let profile: Profile;
+    try {
+      profile = await readAccount(scope.origin, issued.token);
+      if (revision !== before) throw new ApiError('session', '登录状态已变化');
+      if (profile.id !== issued.user.id || issued.expiresAt <= Date.now()) throw protocolError();
+      // 只有服务端确认当前微信账号的资料已保存，才能走已有账号入口。
+      if (mode === 'saved-profile' && (!profile.avatarPath || !profile.nickname.trim())) {
+        throw new ApiError('session', '还未设置头像或昵称，请先完善资料，再点「首次登录」');
+      }
+    } catch (error) {
+      // 未通过确认的令牌不进入本机会话；仅尝试撤销本次签发的令牌。
+      void revokeAccount(scope.origin, issued.token).catch(() => { /* 未能撤销时由服务端到期清理。 */ });
+      throw error;
+    }
     const credential = { ...scope, token: issued.token, expiresAt: issued.expiresAt, userId: profile.id };
     saveCredential(credential);
     replace({ ...credential, profile });
     return profile;
-  })().finally(() => { if (signInTask === task) signInTask = undefined; });
-  signInTask = task;
+  })().finally(() => { if (signInTask?.promise === task) signInTask = undefined; });
+  signInTask = { mode, promise: task };
   return task;
 }
 

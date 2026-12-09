@@ -6,11 +6,12 @@
     <text wx:if="{{editingExisting && offlineCopy}}" class="offline-edit-label">离线编辑 · 保存后待同步</text>
     <input class="control" value="{{title}}" placeholder="标题（可选）" aria-label="标题" maxlength="200" disabled="{{busy || retry}}" bindinput="changeTitle" />
     <view class="sheet draft">
-      <textarea class="draft-content" value="{{content}}" placeholder="输入内容…" aria-label="正文" maxlength="20000" disabled="{{busy || retry}}" bindinput="changeContent" />
-      <attachment-strip items="{{files}}" removable="{{true}}" locked="{{busy || retry}}" bind:open="openMedia" bind:remove="removeMedia" />
-      <view class="edit-media-actions">
-        <button size="mini" class="sb-button api-inline" disabled="{{busy || retry || selecting || voiceState !== 'idle'}}" bindtap="chooseImages" hover-class="pressed"><sb-icon name="image" size="32" />图片</button>
-        <button size="mini" class="sb-button api-inline" disabled="{{busy || retry || selecting}}" bindtap="captureVoice" hover-class="pressed"><sb-icon name="mic" size="32" />{{voiceState === 'recording' ? '停止' : (voiceState === 'idle' ? '语音' : '稍候')}}</button>
+      <textarea class="draft-content" value="{{content}}" placeholder="输入内容…" aria-label="正文" maxlength="20000" disabled="{{busy || retry || voiceState !== 'idle'}}" bindinput="changeContent" />
+      <attachment-strip items="{{files}}" removable="{{true}}" locked="{{busy || retry || voiceState !== 'idle'}}" bind:open="openMedia" bind:remove="removeMedia" />
+      <voice-capture wx:if="{{voiceState !== 'idle'}}" state="{{voiceState}}" bind:cancel="cancelRecording" bind:finish="finishRecording" />
+      <view wx:else class="capture-bar">
+        <button size="mini" class="sb-button capture-action" aria-label="添加图片" disabled="{{busy || retry || selecting}}" bindtap="chooseImages" hover-class="capture-pressed"><view class="capture-face"><sb-icon name="image" size="42" /></view></button>
+        <button size="mini" class="sb-button capture-action" aria-label="开始录音" disabled="{{busy || retry || selecting}}" bindtap="captureVoice" hover-class="capture-pressed"><view class="capture-face"><sb-icon name="mic" size="42" /></view></button>
       </view>
     </view>
     <textarea class="control note" value="{{note}}" placeholder="备注（可选）" aria-label="备注" maxlength="4000" disabled="{{busy || retry}}" bindinput="changeNote" />

@@ -1,18 +1,26 @@
 @import "../../styles/controls.wxss";
-@import "../../styles/api.wxss";
 
+.account-screen { box-sizing: border-box; width: 100%; max-width: 460px; margin: 0 auto; padding: 12px 16px 24px; }
+.account-fields, .account-checking { border: 1px solid #e4e6eb; border-radius: 14px; }
 .account-fields { overflow: hidden; }
-.account-row { display: flex; align-items: center; min-height: 44px; gap: 18rpx; padding: 0 22rpx; }
-.avatar-row { min-height: 110rpx; }
-.sb-button.choose-avatar { flex: 1; min-width: 0; min-height: 44px; justify-content: flex-start; gap: 16rpx; text-align: left; }
-.account-portrait { width: 78rpx; height: 78rpx; flex: none; display: flex; align-items: center; justify-content: center; background: #e9e9ee; border-radius: 50%; overflow: hidden; }
+.account-checking { display: flex; align-items: center; min-height: 48px; padding: 0 14px; color: #555a64; font-size: 14px; }
+.account-avatar-row { display: flex; align-items: center; min-height: 60px; padding: 0 6px 0 14px; }
+.sb-button.account-avatar { flex: 1; justify-content: space-between; gap: 12px; min-width: 0; min-height: 60px; padding-right: 8px; }
+.account-label { flex: none; color: #202126; font-size: 15px; font-weight: 600; }
+.account-avatar-value { display: flex; align-items: center; gap: 8px; color: #555a64; font-size: 14px; }
+.account-portrait { display: flex; align-items: center; justify-content: center; flex: none; width: 36px; height: 36px; overflow: hidden; border-radius: 50%; background: #eef0f3; }
 .account-photo { width: 100%; height: 100%; }
-.name-row { border-top: 1rpx solid #eeeef0; }
-.account-label { flex: none; }
-.account-name { flex: 1; min-width: 0; height: 44px; font-size: 28rpx; }
-.account-note, .account-error { display: block; padding: 10rpx 4rpx 0; font-size: 24rpx; color: #68686e; }
-.account-error { color: #963b36; }
-.sb-button.account-submit { width: 100%; margin-top: 18rpx; }
-
-.account-documents { display: flex; align-items: center; justify-content: center; gap: 24rpx; color: #5c6170; font-size: 24rpx; }
-.account-documents navigator { display: flex; align-items: center; min-height: 44px; padding: 0 8rpx; }
+.sb-button.account-undo { flex: none; width: 44px; height: 44px; border-left: 1px solid #eceef1; }
+.account-name-field { display: flex; align-items: center; gap: 12px; min-height: 54px; padding: 0 14px; border-top: 1px solid #eceef1; }
+.account-name { flex: 1; min-width: 0; height: 48px; color: #202126; font-size: 16px; text-align: right; }
+.account-placeholder { color: #646973; font-size: 14px; }
+.account-error { display: block; margin: 8px 2px 0; color: #963b36; font-size: 13px; line-height: 1.4; overflow-wrap: anywhere; }
+.account-recovery { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; padding: 0 2px; color: #555a64; font-size: 13px; }
+.sb-button.account-recover { flex: none; min-height: 44px; padding: 0 8px; color: #202126; font-weight: 600; }
+.sb-button.account-submit { width: 100%; min-height: 48px; margin-top: 12px; padding: 0 12px; border-radius: 12px; background: #202126; color: #fff; font-size: 16px; font-weight: 600; }
+/* 覆盖通用透明禁用样式：未填齐时是实底灰色，提交中仍能区分进度。 */
+button.sb-button.account-submit[disabled] { opacity: 1; background: #e5e8ed; color: #585f6a; }
+button.sb-button.account-submit.is-working[disabled] { background: #373a41; color: #fff; }
+.sb-button.account-existing { width: 100%; min-height: 44px; margin-top: 8px; border: 1px solid #e4e6eb; border-radius: 12px; background: #fff; color: #202126; font-size: 14px; font-weight: 600; }
+.account-documents { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; color: #555a64; font-size: 13px; }
+.account-documents navigator { display: flex; align-items: center; min-height: 44px; padding: 0 8px; }

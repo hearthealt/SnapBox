@@ -1,8 +1,8 @@
-<view class="row {{layout === 'gallery' ? 'gallery-row' : ((layout === 'catalog' || canMenu) ? 'catalog-row' : '')}} {{layout === 'catalog' ? 'dated-row' : ''}}" role="button" aria-label="{{selecting ? (selected ? '已选 ' : '未选 ') + item.title : item.title}}" bindtap="open" hover-class="pressed">
+<view class="row {{layout === 'gallery' ? 'gallery-row' : ((layout === 'catalog' || canMenu) ? 'catalog-row' : 'compact-row')}} {{layout === 'catalog' ? 'dated-row' : ''}}" role="button" aria-label="{{selecting ? (selected ? '已选 ' : '未选 ') + item.title : item.title}}" bindtap="open" hover-class="row-pressed">
   <view wx:if="{{selecting}}" class="row-check {{selected ? 'row-checked' : ''}}" aria-hidden="true"><sb-icon wx:if="{{selected}}" name="check" size="26" /></view>
   <view class="row-cover cover-{{item.icon}}">
     <image wx:if="{{(downloaded || item.cover) && !failed}}" class="cover" mode="aspectFill" src="{{downloaded || item.cover}}" lazy-load binderror="missing" />
-    <sb-icon wx:else name="{{item.icon}}" size="{{layout === 'gallery' ? 48 : (layout === 'catalog' ? 35 : 40)}}" />
+    <sb-icon wx:else name="{{item.icon}}" size="{{layout === 'gallery' ? 48 : (layout === 'catalog' ? 35 : 37)}}" />
   </view>
   <view class="row-main">
     <text class="title">{{item.title}}</text>

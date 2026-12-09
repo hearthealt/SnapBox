@@ -120,9 +120,9 @@ test('待同步按账号、AppID、环境隔离；结果超出安全重放窗口
   assert.deepEqual(box.pendingItems(),[]);
   ui.actor='b';await auth.signIn();
   assert.deepEqual(box.pendingItems(),[]);box.discardPending(key);await auth.signOut();
-  ui.actor='a';ui.env='trial';ui.platform='devtools';
-  // 正式/体验未配置域名时也不会去猜测开发版源站或读取它的队列。
-  assert.deepEqual(box.pendingItems(),[]);
+  ui.actor='a';ui.env='trial';ui.platform='devtools';await auth.signIn();
+  // 同一账号登录线上体验版，也不能读取开发版的队列。
+  assert.deepEqual(box.pendingItems(),[]);await auth.signOut();
   ui.env='develop';const originalApp=ui.appId;ui.appId='wx0000000000000002';await auth.signIn();
   assert.deepEqual(box.pendingItems(),[]);await auth.signOut();
   ui.appId=originalApp;await auth.signIn();assert.equal(box.pendingItems()[0].key,key);

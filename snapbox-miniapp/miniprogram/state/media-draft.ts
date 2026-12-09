@@ -74,10 +74,10 @@ export function loadFilePreviews(revision:number,files:DraftFile[],update:(id:st
     if(path&&!file.local) void readMedia(revision,path,localOnly).then(local=>update(file.id,local)).catch(()=>{});
   }
 }
-export async function openImage(file:DraftFile,stillVisible:()=>boolean,localOnly=false):Promise<void> {
+export async function openImage(file:DraftFile,stillVisible:()=>boolean,localOnly=false,withMenu=false):Promise<void> {
   const {revision}=sessionView();
   const path=file.remote?await readMedia(revision,file.remote,localOnly).catch(error=>{ if(localOnly&&file.local)return file.local; throw error; }):file.local;
   if(path&&stillVisible()&&revision===sessionView().revision) {
-    wx.previewImage({urls:[path],current:path,fail:()=>notify('图片无法预览')});
+    wx.previewImage({urls:[path],current:path,...(withMenu?{showmenu:true}:{}),fail:()=>notify('图片无法预览')});
   }
 }

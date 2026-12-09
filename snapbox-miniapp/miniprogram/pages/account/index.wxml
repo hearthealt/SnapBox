@@ -1,33 +1,42 @@
 <view class="subscreen account-screen">
-  <view wx:if="{{recovery === 'checking'}}" class="api-message">恢复登录中</view>
+  <view wx:if="{{recovery === 'checking'}}" class="sheet account-checking" role="status">正在恢复登录</view>
   <form bindsubmit="confirm" wx:else>
+    <view wx:if="{{recovery === 'retry'}}" class="account-recovery">
+      <text role="status">暂未恢复登录</text>
+      <button size="mini" class="sb-button account-recover" bindtap="retrySession" disabled="{{working}}" hover-class="pressed">恢复登录</button>
+    </view>
     <view class="sheet account-fields">
-      <view class="account-row avatar-row">
-        <button size="mini" class="sb-button choose-avatar" open-type="chooseAvatar" bindchooseavatar="chooseAvatar"
-          disabled="{{working}}" hover-class="pressed" aria-label="选择头像">
-          <view class="account-portrait" aria-hidden="true">
-            <image wx:if="{{selectedAvatar || avatar}}" class="account-photo" src="{{selectedAvatar || avatar}}" mode="aspectFill" />
-            <sb-icon wx:else name="tab-user" size="42" />
+      <view class="account-avatar-row">
+        <button size="mini" class="sb-button account-avatar" open-type="chooseAvatar" bindchooseavatar="chooseAvatar"
+          disabled="{{working}}" hover-class="pressed" aria-label="{{selectedAvatar || avatar ? '更换头像' : '选择头像'}}">
+          <text class="account-label">头像</text>
+          <view class="account-avatar-value">
+            <view class="account-portrait" aria-hidden="true">
+              <image wx:if="{{selectedAvatar || avatar}}" class="account-photo" src="{{selectedAvatar || avatar}}" mode="aspectFill" />
+              <sb-icon wx:else name="tab-user" size="38" />
+            </view>
+            <text>{{selectedAvatar || avatar ? '更换' : '选择头像'}}</text>
+            <sb-icon name="chevron" size="22" />
           </view>
-          <text>{{selectedAvatar || avatar ? '更换头像' : '选择头像'}}</text>
         </button>
-        <button wx:if="{{selectedAvatar}}" size="mini" class="sb-button api-inline" bindtap="undoAvatar" disabled="{{working}}" hover-class="pressed">撤销</button>
+        <button wx:if="{{selectedAvatar}}" size="mini" class="sb-button account-undo" bindtap="undoAvatar"
+          disabled="{{working}}" hover-class="pressed" aria-label="撤销所选头像"><sb-icon name="close" size="26" /></button>
       </view>
-      <view class="account-row name-row">
+      <view class="account-name-field">
         <text class="account-label">昵称</text>
         <input name="nickname" type="nickname" value="{{nickname}}" maxlength="64" class="account-name"
-          placeholder="选填，可使用微信昵称" aria-label="昵称" disabled="{{working}}" />
+          placeholder="输入或选择微信昵称" placeholder-class="account-placeholder" aria-label="昵称" disabled="{{working}}"
+          bindinput="updateNickname" bindblur="updateNickname" bindconfirm="updateNickname" confirm-type="done" />
       </view>
     </view>
-    <text wx:if="{{recovery === 'retry'}}" class="account-note" role="alert">暂时无法恢复登录</text>
-    <button wx:if="{{recovery === 'retry'}}" size="mini" class="sb-button api-inline" bindtap="retrySession" disabled="{{working}}" hover-class="pressed">恢复原登录</button>
-    <text wx:elif="{{!signedIn}}" class="account-note">头像和昵称选填，已保存的资料不用重选</text>
-    <text wx:if="{{error}}" class="account-error" role="alert">{{error}}</text>
-    <button size="mini" class="sb-button api-primary account-submit" form-type="submit"
-      disabled="{{working}}" loading="{{working}}" hover-class="pressed">{{signedIn ? '保存资料' : (recovery === 'retry' ? '重新登录' : '确认微信登录')}}</button>
-    <view class="account-documents" wx:if="{{!signedIn}}">
-      <navigator url="/pages/settings/document?kind=terms">用户协议</navigator>
-      <navigator url="/pages/settings/document?kind=privacy">隐私政策</navigator>
+    <text wx:if="{{error || nicknameError}}" class="account-error" role="alert">{{error || nicknameError}}</text>
+    <button size="mini" class="sb-button account-submit {{working && !usingSavedProfile ? 'is-working' : ''}}" form-type="submit"
+      disabled="{{working || (!signedIn && (!selectedAvatar || !nicknameReady))}}" loading="{{working && !usingSavedProfile}}" hover-class="pressed">{{working && !usingSavedProfile ? (signedIn ? '保存中' : '登录中') : (signedIn ? '保存资料' : '首次登录')}}</button>
+    <button wx:if="{{!signedIn}}" size="mini" class="sb-button account-existing" bindtap="loginExisting"
+      disabled="{{working}}" loading="{{usingSavedProfile}}" hover-class="pressed">{{usingSavedProfile ? '登录中' : '已有账号登录'}}</button>
+    <view class="account-documents" wx:if="{{!signedIn && !working}}">
+      <navigator url="/pages/settings/document?kind=terms" hover-class="pressed">用户协议</navigator>
+      <navigator url="/pages/settings/document?kind=privacy" hover-class="pressed">隐私政策</navigator>
     </view>
   </form>
 </view>

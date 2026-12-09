@@ -52,6 +52,7 @@
     "sb-icon": "/components/sb-icon/index",
     "sb-header": "/components/sb-header/index",
     "record-row": "/components/record-row/index",
+    "voice-capture": "/components/voice-capture/index",
     "voice-clip": "/components/voice-clip/index",
     "attachment-strip": "/components/attachment-strip/index",
     "reminder-form": "/components/reminder-form/index"

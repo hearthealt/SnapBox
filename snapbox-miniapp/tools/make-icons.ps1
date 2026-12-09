@@ -67,6 +67,7 @@ public sealed class SnapIcons {
         case "check": L(4.5f,12,9.5f,17,19.5f,7); break;
         case "close": L(6,6,18,18); L(18,6,6,18); break;
         case "copy": R(8,7.8f,11,12.5f,2); L(15.4f,4.6f,5.1f,4.6f,5.1f,16.6f); break;
+        case "clipboard": L(8,5.8f,5,5.8f,5,21,19,21,19,5.8f,16,5.8f); R(8,3,8,5.2f,1.4f); L(9,12.5f,15,12.5f); L(9,16.5f,15,16.5f); break;
         case "edit": P(false,5,15,14.9f,5.1f,18.9f,9,9,19,4.3f,19.7f); L(12.9f,7.2f,16.8f,11.2f); break;
         case "info": O(3.5f,3.5f,17,17); Dot(12,8,1); L(12,11.2f,12,16.5f); break;
         case "star": Star(false); break;
@@ -97,7 +98,7 @@ foreach ($item in @('home','inbox','user')) {
     [SnapIcons]::Write($root,"tab-$item",$item,$gray)
     [SnapIcons]::Write($root,"tab-$item-on","$item-on",$dark)
 }
-foreach ($item in @('search','image','link','arrow','plus','inbox','document','phone','pin','clock','amount','bell','tag','trash','settings','chevron','back','ellipsis','filter','check','close','copy','edit','info','star','mic','share','play','stop')) {
+foreach ($item in @('search','image','link','arrow','plus','inbox','document','phone','pin','clock','amount','bell','tag','trash','settings','chevron','back','ellipsis','filter','check','close','copy','clipboard','edit','info','star','mic','share','play','stop')) {
     [SnapIcons]::Write($root,$item,$item,$dark)
 }
 foreach($item in @('arrow','plus','close')) { [SnapIcons]::Write($root,"$item-white",$item,$white) }

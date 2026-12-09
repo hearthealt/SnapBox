@@ -8,7 +8,7 @@ import { TYPES } from '../../model/record';
 import type { ContentType } from '../../model/record';
 import { ask, choosePhotos, notify, showError } from '../../platform/actions';
 import { backToInbox, goLogin } from '../../platform/routes';
-import { discardVoice, startVoice, stopVoice } from '../../platform/voice';
+import { cancelVoice, discardVoice, prepareVoice, startVoice, stopVoice } from '../../platform/voice';
 import type { VoiceState } from '../../platform/voice';
 import { PageView } from '../../state/page-view';
 import { offlineScope, sessionView } from '../../state/session';
@@ -35,19 +35,20 @@ Page({
     tags:[] as {id:string;name:string;selected:boolean}[],typeNames},
   onLoad(query:{id?:string}) {this.setData({id:query.id||'',editingExisting:Boolean(query.id)});},
   onShow(){
+    prepareVoice();
     view.show(this,(account,visible)=>{
       const previous=accounts.get(this), owner=offlineScope()?.userId, verified=Boolean(account.profile);
       const changed=previous?.revision!==account.revision||previous?.owner!==owner;
       const restored=previous&&!previous.verified&&verified&&previous.owner===owner&&previous.revision+1===account.revision;
       accounts.set(this,{revision:account.revision,owner,verified});
-      if(changed&&!restored){resetTextSave(this);resetMediaDraft(this);discardVoice();if(this.data.dirty)wx.disableAlertBeforeUnload?.({complete:()=>{}});}
+      if(changed&&!restored){resetTextSave(this);resetMediaDraft(this);discardVoice(this);if(this.data.dirty)wx.disableAlertBeforeUnload?.({complete:()=>{}});}
       this.setData({canEdit:this.data.editingExisting?Boolean(verified||offlineLibrary()):Boolean(owner),
         ...(changed&&!restored?{...emptyDraft,version:0,error:'',loaded:false,tags:[],offlineCopy:false}:{})});
       if(visible&&(verified||this.data.editingExisting&&this.data.canEdit)&&!this.data.loaded) void this.load();
     });
   },
-  onHide(){view.hide(this);discardVoice();this.setData({voiceState:'idle'});},
-  onUnload(){view.unload(this);discardVoice();resetTextSave(this);resetMediaDraft(this);accounts.delete(this);},
+  onHide(){view.hide(this);discardVoice(this);this.setData({voiceState:'idle'});},
+  onUnload(){view.unload(this);discardVoice(this);resetTextSave(this);resetMediaDraft(this);accounts.delete(this);},
   async load(){
     const {profile,revision}=sessionView(), scope=offlineScope(), id=this.data.id;
     if(!scope||!view.visible(this))return;
@@ -123,18 +124,19 @@ Page({
     finally{if(sameTextSave(this,attempt))this.setData({selecting:false});}
   },
   async captureVoice(){
-    if(!this.data.canEdit||this.data.busy||this.data.retry||this.data.selecting)return;
-    if(this.data.voiceState==='recording'){stopVoice();return;}
-    if(this.data.voiceState!=='idle')return;
+    if(!view.visible(this)||!this.data.canEdit||this.data.busy||this.data.retry||this.data.selecting||this.data.voiceState!=='idle')return;
     if(this.data.files.some(f=>f.kind==='voice')){notify('移除原语音后可重新录制');return;}
     const attempt=textSaveFor(this);
-    await startVoice((voiceState,clip)=>{
+    await startVoice(this,(voiceState,clip)=>{
       if(!sameTextSave(this,attempt))return;
       this.setData({voiceState});
       if(clip)this.updateDraft({files:[...this.data.files,{id:clip.id,kind:'voice',local:clip.path,durationMs:clip.durationMs}]});
     });
   },
+  finishRecording(){stopVoice(this);},
+  cancelRecording(){cancelVoice(this);},
   async openMedia(event:MiniEvent<{id:string}>){
+    if(this.data.voiceState!=='idle')return;
     const file=this.data.files.find(f=>f.id===event.detail.id); if(!file)return;
     const live=view.latest(this);
     try {
@@ -143,7 +145,7 @@ Page({
     } catch(error){if(live())showError(error);}
   },
   removeMedia(event:MiniEvent<{id:string}>){
-    if(this.data.busy||this.data.retry)return;
+    if(this.data.busy||this.data.retry||this.data.voiceState!=='idle')return;
     mediaDraft(this).remove(sessionView().revision,event.detail.id);
     this.updateDraft({files:this.data.files.filter(f=>f.id!==event.detail.id)});
   },

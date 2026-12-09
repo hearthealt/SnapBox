@@ -91,7 +91,7 @@ test('重开小程序自动验证会话、展示已保存资料；短暂断网�
   assert.equal(await reopened.signOut(), true);
 });
 
-test('登录恢复请求不回调时仍能点各入口，超时后可重新登录且不覆盖原资料', async (t) => {
+test('恢复登录超时也能打开各入口；手动登录校验资料，重试恢复不覆盖原资料', async (t) => {
   const ui = fixtureWx();
   const first = await load('state/session.ts', true);
   await first.signIn();
@@ -133,20 +133,28 @@ test('登录恢复请求不回调时仍能点各入口，超时后可重新登�
   assert.equal(ui.logins, 1);
 
   wx.request = originalRequest;
-  // 用户主动确认登录可以继续，但失败不能丢掉原凭证。
+  // 恢复超时也不能跳过资料发起新登录；手动登录失败不能丢掉原凭证。
+  await account.confirm({ detail: { value: { nickname: '' } } });
+  assert.match(account.data.error, /选择头像并填写昵称/);
+  assert.equal(ui.logins, 1);
   ui.handle = (req, base) => req.path === '/api/v1/auth/wechat' ? rejected(503, 50300) : base();
-  const form = { detail: { value: { nickname: '' } } };
-  await account.confirm(form);
+  account.chooseAvatar({ detail: { avatarUrl: 'wxfile://tmp_retry_avatar.png' } });
+  account.updateNickname({ detail: { value: '还未保存的昵称' } });
+  await account.confirm({ detail: { value: { nickname: account.data.nickname } } });
   assert.match(account.data.error, /暂不可用/);
   assert.deepEqual(ui.storage.get(SESSION_KEY), cached);
+  assert.equal(ui.uploads.length, 0);
   ui.handle = undefined;
-  await account.confirm(form);
-  assert.equal(ui.back, 1);
-  assert.equal(ui.logins, 3);
+  account.retrySession();
+  assert.deepEqual(await reopened.restoreSession(), fixtures.a);
+  assert.equal(account.data.signedIn, true);
+  assert.equal(account.data.nickname, fixtures.a.nickname);
+  assert.equal(account.data.selectedAvatar, '');
+  assert.equal(ui.logins, 2, '恢复原凭证不再调用 wx.login');
   assert.equal(reopened.sessionView().recovery, 'idle');
   assert.equal(reopened.sessionView().profile.nickname, fixtures.a.nickname);
   assert.equal(ui.calls.some((req) => req.path === '/api/v1/user/profile' && req.method !== 'GET'), false);
-  // 超时后才到的旧响应不能替换这次确认的账号。
+  // 超时后才到的旧响应不能替换已经恢复的账号。
   hangingRequest.success({ statusCode: 200, data: success(fixtures.b).envelope });
   await tick();
   assert.equal(reopened.sessionView().profile.id, fixtures.a.id);

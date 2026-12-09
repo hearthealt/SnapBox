@@ -133,28 +133,58 @@ test('首页预留小屏操作宽度，收纳新建按钮保持圆形', () => {
     assert.equal(button['border-radius'], '50%');
   }
   assert.equal(create.position, 'fixed');
-  const bar = rule(home, '.capture-bar');
+  const capture = 'styles/capture.wxss';
+  const bar = rule(capture, '.capture-bar');
   assert.equal(bar.display, 'flex');
   const homeMarkup = readFileSync(fileAt(root, 'pages/index/index.wxml'), 'utf8');
-  const captureBar = homeMarkup.match(/<view class="capture-bar">([\s\S]*?)<\/view>/)?.[1];
+  const captureBar = homeMarkup.match(/<view wx:else class="capture-bar">([\s\S]*?)\n\s*<\/view>/)?.[1];
   assert.ok(captureBar);
-  assert.deepEqual([...captureBar.matchAll(/class="sb-button capture-action"[^>]*bindtap="([^"]+)"/g)].map((match) => match[1]),
+  const tools = [...captureBar.matchAll(/class="sb-button capture-action"([^>]*)>(.*?)<\/button>/g)];
+  assert.deepEqual(tools.map(([, attrs]) => attrs.match(/\bbindtap="([^"]+)"/)?.[1]),
     ['captureImage', 'paste', 'captureVoice']);
+  for (const [, attrs, body] of tools) {
+    assert.match(attrs, /\baria-label="[^"]+"/);
+    assert.doesNotMatch(body, /<text\b/);
+  }
+  assert.match(captureBar, /name="clipboard"/);
   assert.doesNotMatch(captureBar, /abandonRetry/);
   assert.match(homeMarkup, /class="sb-button api-inline retry-action"[^>]*bindtap="abandonRetry"/);
   const mineMarkup = readFileSync(fileAt(root, 'pages/mine/index.wxml'), 'utf8');
   assert.match(mineMarkup, /wx:for="\{\{menuItems\}\}"[^>]*class="manage-row"[^>]*bindtap="openMenu"/);
   assert.match(mineMarkup, /<\/view>\s*<button wx:if="\{\{signedIn \|\| recovery === 'retry'\}\}" class="sb-button profile-logout"[^>]*bindtap="logout"/);
+  const voice = 'components/voice-capture/index.wxss';
+  const voiceMarkup = readFileSync(fileAt(root, 'components/voice-capture/index.wxml'), 'utf8');
+  assert.match(voiceMarkup, /<button wx:if="\{\{state === 'recording'\}\}"[^>]*class="sb-button voice-finish"/);
+  assert.match(voiceMarkup, /等待授权…/);
+  assert.match(voiceMarkup, /准备录音…/);
+  const strip = rule(voice, '.voice-bar');
+  assert.equal(strip['min-height'], bar['min-height']);
+  const cancel = rule(voice, '.sb-button.voice-cancel');
+  const finish = rule(voice, '.sb-button.voice-finish');
+  for (const button of [cancel, finish]) assert.ok(parseFloat(button['min-height']) >= 44);
+  for (const source of ['pages/index/index.wxml', 'pages/records/edit.wxml']) {
+    const markup = readFileSync(fileAt(root, source), 'utf8');
+    assert.match(markup, /<voice-capture\b[^>]*bind:cancel="cancelRecording"\s+bind:finish="finishRecording"\s*\/>\s*<view wx:else class="capture-bar"/);
+  }
   for (const viewport of [320, 360, 375, 430]) {
     const px = (value) => parseFloat(value) * (value.endsWith('rpx') ? viewport / 750 : 1);
     const content = viewport - 2 * px(rule('app.wxss', '.screen').padding.split(' ')[1]);
     const inset = 2 * px(rule(home, '.capture').padding.split(' ')[1]);
-    const tool = rule(home, '.sb-button.capture-action');
+    const tool = rule(capture, '.sb-button.capture-action');
     const guest = rule('styles/api.wxss', '.sb-button.api-primary');
     const loginWidth = 4 * px(guest['font-size']) + 2 * px(guest.padding.split(' ')[1]);
     const primary = Math.max(px(send.width), px(send['min-width']), loginWidth);
     const required = 3 * (Math.max(px(tool.width), px(tool['min-width'])) + px(bar.gap)) + primary;
-    assert.ok(required <= content - inset, `${viewport}px 时图片、粘贴、语音与登录/保存不可互相挤出`);
+    const inner = content - inset - 2 * px(rule(home, '.capture').border.split(' ')[0]);
+    assert.ok(required <= inner, `${viewport}px 时图片、粘贴、语音与登录/保存不可互相挤出`);
+    const recording = px(cancel['min-width']) + px(finish['min-width']) + 2 * px(strip.gap)
+      + 2 * px(strip.padding.split(' ')[1]) + 6 * px(rule(voice, '.voice-status')['font-size']);
+    assert.ok(recording <= inner, `${viewport}px 时须放下取消、录音状态、完成`);
+    const status = rule(voice, '.voice-status');
+    const pending = px(cancel['min-width']) + px(strip.gap) + 2 * px(strip.padding.split(' ')[1])
+      + px(rule(voice, '.voice-pending .voice-status')['padding-right'])
+      + px(rule(voice, '.voice-wait').width) + px(status.gap) + 6 * px(status['font-size']);
+    assert.ok(pending <= inner, `${viewport}px 时等待提示不可溢出`);
   }
 });
 
@@ -166,6 +196,11 @@ test('详情底部操作在窄屏可点，内容不会被遮挡，图片两列�
   const handlers = [...actions.matchAll(/bindtap="([a-zA-Z]+)"/g)].map((match) => match[1]);
   assert.deepEqual(handlers, ['copyEntry', 'share', 'favorite', 'edit', 'menu']);
   assert.match(markup, /layout="\{\{record.attachmentLayout\}\}" bind:open="openMedia"/);
+  assert.match(markup, /image-menu="\{\{true\}\}"[^>]*bind:photomenu="openPhotoMenu"/);
+  const strip = readFileSync(fileAt(root, 'components/attachment-strip/index.wxml'), 'utf8');
+  assert.match(strip, /<image wx:if="\{\{imageMenu && item\.local\}\}"[^>]*catchlongpress="openPhotoMenu"/);
+  assert.match(strip, /class="sb-button open-photo"[^>]*bindtap="open"/);
+  assert.doesNotMatch(strip, /album-action|保存到相册/);
   const dock = rule(`${detail}.wxss`, '.action-bar');
   const spacer = rule(`${detail}.wxss`, '.detail-page.has-action-bar');
   const button = rule(`${detail}.wxss`, '.sb-button.detail-action');
@@ -263,12 +298,30 @@ test('详情提醒区整行可编辑，窄屏可同时放下时间和最长的�
   assert.ok((fixed + 8 * time) * 320 / 750 + 2 <= 320);
 });
 
-test('微信资料由原生选填；游客保留捕获区和真实收纳空态', () => {
+test('首次登录校验资料且已有账号可直接登录；游客保留捕获区和收纳空态', () => {
   const profile = readFileSync(fileAt(root, 'pages/account/index.wxml'), 'utf8');
   assert.match(profile, /<form bindsubmit="confirm" wx:else>/);
   assert.match(profile, /open-type="chooseAvatar" bindchooseavatar="chooseAvatar"/);
   assert.match(profile, /name="nickname" type="nickname"/);
-  assert.match(profile, /form-type="submit"/);
+  assert.match(profile, /class="account-avatar-row"[\s\S]*bindchooseavatar="chooseAvatar"[\s\S]*class="account-name-field"/);
+  assert.match(profile, /bindinput="updateNickname" bindblur="updateNickname" bindconfirm="updateNickname"/);
+  assert.match(profile, /wx:if="\{\{recovery === 'retry'\}\}" class="account-recovery"[\s\S]*bindtap="retrySession"/);
+  assert.match(profile, /form-type="submit"\s+disabled="\{\{working \|\| \(!signedIn && \(!selectedAvatar \|\| !nicknameReady\)\)\}\}"/);
+  const existing = profile.match(/<button\b[^>]*bindtap="loginExisting"[^>]*>/)?.[0];
+  assert.ok(existing);
+  assert.match(existing, /wx:if="\{\{!signedIn\}\}"/);
+  assert.match(existing, /disabled="\{\{working\}\}"/);
+  assert.doesNotMatch(existing, /form-type|nicknameReady|selectedAvatar/);
+  assert.match(profile, /已有账号登录/);
+  assert.match(profile, /首次登录/);
+  assert.doesNotMatch(profile, /选填/);
+  const profileStyle = 'pages/account/index.wxss';
+  assert.equal(rule(profileStyle, '.account-avatar-row').display, 'flex');
+  assert.equal(rule(profileStyle, '.account-name')['min-width'], '0');
+  assert.ok(parseFloat(rule(profileStyle, '.sb-button.account-avatar')['min-height']) >= 44);
+  assert.ok(parseFloat(rule(profileStyle, '.sb-button.account-submit')['min-height']) >= 44);
+  assert.equal(rule(profileStyle, '.sb-button.account-submit').width, '100%');
+  assert.ok(parseFloat(rule(profileStyle, '.sb-button.account-existing')['min-height']) >= 44);
   const home = readFileSync(fileAt(root, 'pages/index/index.wxml'), 'utf8');
   assert.match(home, /<textarea class="capture-text"/);
   assert.match(home, /登录保存/);

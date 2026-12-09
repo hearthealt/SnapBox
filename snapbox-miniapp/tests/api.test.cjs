@@ -3,11 +3,10 @@ const assert = require('node:assert/strict');
 const { load } = require('./load-miniapp.cjs');
 const { fixtureWx, fixtures, success, rejected, tick, SESSION_KEY } = require('./wx-fixture.cjs');
 
-test('未启用局域网时，真机和发布环境缺少 HTTPS 就不索取微信 code', async () => {
+test('开发版真机未配置局域网时，不索取微信 code', async () => {
   const ui = fixtureWx();
   const auth = await load('state/session.ts', true);
-  for (const [env, platform] of [['trial', 'devtools'], ['release', 'devtools'], ['develop', 'ios'], ['develop', 'android']]) {
-    ui.env = env;
+  for (const platform of ['ios', 'android']) {
     ui.platform = platform;
     await assert.rejects(auth.signIn(), /尚未配置/);
   }
@@ -15,28 +14,63 @@ test('未启用局域网时，真机和发布环境缺少 HTTPS 就不索取微�
   assert.deepEqual(ui.calls, []);
 });
 
-async function localApiForTest(t, origin) {
+async function localApiForTest(t, lanOrigin, httpsOrigin = '') {
   const { localApi } = await import('../local-api.example.ts');
-  const original = localApi.lanOrigin;
-  t.after(() => { localApi.lanOrigin = original; });
-  localApi.lanOrigin = origin;
-  return localApi;
+  const original = { ...localApi };
+  t.after(() => { Object.assign(localApi, original); });
+  return Object.assign(localApi, { lanOrigin, httpsOrigin });
 }
 
-test('明确配置局域网后，只有开发版使用它，登录凭证绑定该源站', async (t) => {
+test('体验版和正式版走固定的线上 HTTPS，不使用开发版配置', async (t) => {
+  const online = 'https://api.kunstone.com';
+  await localApiForTest(t, 'http://192.168.8.20:8080', 'https://develop.example.invalid');
+  for (const env of ['trial', 'release']) {
+    const ui = fixtureWx();
+    ui.env = env;
+    ui.platform = 'ios';
+    const auth = await load('state/session.ts', true);
+    assert.deepEqual(await auth.signIn(), fixtures.a);
+    assert.equal(ui.logins, 1);
+    assert.deepEqual(ui.calls.map(({ url }) => url.origin), [online, online]);
+    const cached = ui.storage.get(SESSION_KEY);
+    assert.equal(cached.origin, online);
+    assert.equal(cached.envVersion, env);
+  }
+});
+
+test('开发版线上 HTTPS 优先于局域网，模拟器和真机都用该源站', async (t) => {
+  const online = 'https://api.kunstone.com';
+  await localApiForTest(t, 'http://192.168.8.20:8080', ` ${online}/ `);
+  const ui = fixtureWx();
+  const { apiOrigin } = await load('config/api.ts');
+  const auth = await load('state/session.ts', true);
+  for (const platform of ['devtools', 'android', 'ios']) {
+    ui.platform = platform;
+    assert.equal(apiOrigin(), online);
+  }
+  assert.deepEqual(await auth.signIn(), fixtures.a);
+  assert.deepEqual(ui.calls.map(({ url }) => url.origin), [online, online]);
+  assert.equal(ui.storage.get(SESSION_KEY).origin, online);
+});
+
+test('开发版 HTTPS 不接受 HTTP 或带接口路径的地址，也不会静默回退', async (t) => {
+  const config = await localApiForTest(t, 'http://192.168.8.20:8080');
+  const ui = fixtureWx();
+  const auth = await load('state/session.ts', true);
+  for (const address of ['http://api.kunstone.com', 'https://api.kunstone.com/api/v1']) {
+    config.httpsOrigin = address;
+    await assert.rejects(auth.signIn(), /合法的 HTTPS 域名/);
+  }
+  assert.equal(ui.logins, 0);
+  assert.deepEqual(ui.calls, []);
+});
+
+test('开发版使用显式配置的局域网地址，登录凭证绑定该源站', async (t) => {
   const lan = 'http://192.168.8.20:8080';
   await localApiForTest(t, ` ${lan}/ `);
   const ui = fixtureWx();
   const { apiOrigin } = await load('config/api.ts');
   const auth = await load('state/session.ts', true);
-  for (const env of ['trial', 'release']) {
-    ui.env = env;
-    await assert.rejects(auth.signIn(), /尚未配置/);
-  }
-  assert.equal(ui.logins, 0);
-  assert.deepEqual(ui.calls, []);
-
-  ui.env = 'develop';
   for (const platform of ['devtools', 'android', 'ios']) {
     ui.platform = platform;
     assert.equal(apiOrigin(), lan);
@@ -106,6 +140,27 @@ test('失败不静默重试 wx.login；资料对不上时不建立会话', async
   await assert.rejects(auth.signIn(), /凭证已失效/);
   assert.equal(ui.logins, 3);
   assert.equal(auth.sessionView().profile, null);
+});
+
+test('已有账号登录等待服务端确认资料，不能合并到另一种登录方式', async () => {
+  const ui = fixtureWx();
+  const auth = await load('state/session.ts', true);
+  const saved = {...fixtures.a, avatarPath: '/api/v1/user/profile/avatar'};
+  let finish;
+  ui.handle = (request, base) => request.path === '/api/v1/user/profile'
+    ? new Promise((resolve) => { finish = resolve; }) : base();
+  const pending = auth.signIn('saved-profile');
+  assert.equal(auth.signIn('saved-profile'), pending);
+  await assert.rejects(auth.signIn(), /正在登录/);
+  await tick();
+  assert.equal(ui.logins, 1);
+  assert.equal(auth.sessionView().profile, null);
+  assert.equal(ui.storage.size, 0);
+  finish(success(saved));
+  assert.deepEqual(await pending, saved);
+  assert.deepEqual(auth.sessionView().profile, saved);
+  assert.equal(ui.storage.get(SESSION_KEY).avatarPath, undefined);
+  await auth.signOut();
 });
 
 test('同一会话的 401 会清会话，旧账号的晚到 401 不影响新账号', async () => {

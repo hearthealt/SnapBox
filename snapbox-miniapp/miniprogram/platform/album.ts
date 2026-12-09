@@ -11,16 +11,22 @@ export async function saveToAlbum(filePath: string, live: () => boolean): Promis
   if (!live()) return;
   if (result === true) { notify('已保存到相册', true); return; }
   if (canceled(result)) return;
-  wx.getSetting({
-    success({ authSetting }) {
-      if (!live()) return;
-      if (authSetting['scope.writePhotosAlbum'] !== false) { notify('未能保存，请检查微信和系统相册权限'); return; }
-      wx.showModal({ title: '相册权限', content: '允许保存到相册后，请再点一次保存。', confirmText: '去设置',
-        success: ({ confirm }) => {
-          // 设置页从用户点击进入；开启权限也不会自动保存或再次下载。
-          if (confirm && live()) wx.openSetting({ success: () => {}, fail: () => { if (live()) notify('无法打开微信设置'); } });
-        } });
+  const settings = await new Promise<WxRecordSettings | undefined>((resolve) => wx.getSetting({
+    success: resolve, fail: () => resolve(undefined),
+  }));
+  if (!live()) return;
+  if (settings?.authSetting['scope.writePhotosAlbum'] !== false) {
+    notify('未能保存，请检查微信和系统相册权限'); return;
+  }
+  await new Promise<void>((resolve) => wx.showModal({
+    title: '相册权限', content: '授权后，请长按图片，再选「保存到相册」。', confirmText: '去设置',
+    success: ({ confirm }) => {
+      // 开启权限也不会自动保存；由用户返回后重新选择。
+      if (!confirm || !live()) { resolve(); return; }
+      wx.openSetting({ success: () => resolve(),
+        fail: () => { if (live()) notify('无法打开微信设置'); resolve(); },
+      });
     },
-    fail() { if (live()) notify('未能保存，请检查相册权限'); },
-  });
+    fail: () => resolve(),
+  }));
 }

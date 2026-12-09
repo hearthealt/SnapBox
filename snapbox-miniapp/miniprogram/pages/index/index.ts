@@ -12,19 +12,20 @@ import { MAX_TEXT, resetTextSave, sameTextSave, textSaveFor } from '../../state/
 
 import { mediaDraft, openImage, resetMediaDraft } from '../../state/media-draft';
 import type { DraftFile } from '../../state/media-draft';
-import { discardVoice, startVoice, stopVoice } from '../../platform/voice';
+import { cancelVoice, discardVoice, prepareVoice, startVoice, stopVoice } from '../../platform/voice';
 import type { VoiceState } from '../../platform/voice';
 
 const view = new PageView();
 const accounts = new WeakMap<object, { revision: number; owner?: string; verified: boolean }>();
 const outboxWatches = new WeakMap<object, () => void>();
-const emptyDraft = { text: '', source: 0 as 0 | 1, busy: false, retry: false, files: [] as DraftFile[],
+const emptyDraft = { text: '', hasText: false, focused: false, source: 0 as 0 | 1, busy: false, retry: false, files: [] as DraftFile[],
   voiceState: 'idle' as VoiceState, selecting: false };
 const initial = { ...emptyDraft, authenticated: false, canSaveLocally: false, recovery: 'idle' as RecoveryState, recent: [] as Summary[], loadFailed: false };
 
 Page({
   data: initial,
   onShow() {
+    prepareVoice();
     view.show(this, (account, visible) => {
       const previous = accounts.get(this);
       const authenticated = Boolean(account.profile);
@@ -34,17 +35,18 @@ Page({
       const keep = previous && !previous.verified && authenticated && previous.revision + 1 === account.revision
         && (!previous.owner || previous.owner === owner);
       accounts.set(this, { revision: account.revision, owner, verified: authenticated });
-      if (changed && !keep) { resetTextSave(this); resetMediaDraft(this); discardVoice(); }
-      this.setData({ authenticated, canSaveLocally: Boolean(owner), recovery: account.recovery, recent: [], loadFailed: false,
+      if (changed && !keep) { resetTextSave(this); resetMediaDraft(this); discardVoice(this); }
+      this.setData({ authenticated, canSaveLocally: Boolean(owner), recovery: account.recovery, loadFailed: false,
+        ...(changed || !authenticated ? { recent: [] } : {}),
         ...(changed && !keep ? emptyDraft : {}) });
       if (visible && account.profile) void this.refresh();
     });
     outboxWatches.get(this)?.();
     outboxWatches.set(this, observeOutbox(synced => { if (synced && view.visible(this)) void this.refresh(); }));
   },
-  onHide() { view.hide(this); discardVoice(); this.setData({ recent: [], loadFailed: false, voiceState:'idle' }); },
+  onHide() { view.hide(this); discardVoice(this); this.setData({ focused: false, loadFailed: false, voiceState: 'idle' }); },
   onUnload() {
-    view.unload(this); discardVoice(); resetMediaDraft(this); resetTextSave(this); accounts.delete(this);
+    view.unload(this); discardVoice(this); resetMediaDraft(this); resetTextSave(this); accounts.delete(this);
     outboxWatches.get(this)?.(); outboxWatches.delete(this);
   },
   async refresh() {
@@ -57,19 +59,27 @@ Page({
       if (isLatest()) this.setData({ recent: result.items.map(row => presentSummary(row, sessionView().profile?.zoneId)) });
     } catch { if (isLatest()) this.setData({ loadFailed: true }); }
   },
-  onText(event: MiniInput) {
-    if (!this.data.busy && !this.data.retry) this.setData({ text: event.detail.value });
+  async onPullDownRefresh() {
+    try { await this.refresh(); } finally { wx.stopPullDownRefresh(); }
   },
+  onText(event: MiniInput) {
+    if (this.data.busy || this.data.retry || this.data.voiceState !== 'idle') return;
+    const text = event.detail.value;
+    this.setData({ text, hasText: Boolean(text.trim()) });
+  },
+  onTextFocus() { this.setData({ focused: true }); },
+  onTextBlur() { this.setData({ focused: false }); },
   async paste() {
-    if (this.data.busy || this.data.retry) return;
+    if (this.data.busy || this.data.retry || this.data.selecting || this.data.voiceState !== 'idle') return;
     const account = sessionView();
     try {
       const value = await clipboardText();
-      if (!view.visible(this) || account.revision !== sessionView().revision || this.data.busy || this.data.retry) return;
+      if (!view.visible(this) || account.revision !== sessionView().revision || this.data.busy || this.data.retry
+        || this.data.selecting || this.data.voiceState !== 'idle') return;
       if (!value.trim()) { notify('剪贴板没有内容'); return; }
       const text = this.data.text ? `${this.data.text}\n${value}` : value;
       if (Array.from(text).length > MAX_TEXT) { notify('内容最多 10000 字'); return; }
-      this.setData({ text, source: 1 });
+      this.setData({ text, hasText: true, source: 1 });
     } catch (error) { if (view.visible(this) && account.revision === sessionView().revision) showError(error); }
   },
   async save() {
@@ -119,23 +129,25 @@ Page({
     finally { if(sameTextSave(this,attempt))this.setData({selecting:false}); }
   },
   async captureVoice() {
-    if(this.data.busy||this.data.retry||this.data.selecting) return;
-    if(this.data.voiceState==='recording') {stopVoice();return;}
-    if(this.data.voiceState!=='idle') return;
-    if(this.data.files.some(f=>f.kind==='voice')) {notify('移除原语音后可重新录制');return;}
-    const attempt=textSaveFor(this);
-    await startVoice((voiceState,clip)=>{
-      if(!sameTextSave(this,attempt)) return;
-      this.setData({voiceState,...(clip?{files:[...this.data.files,{id:clip.id,kind:'voice',local:clip.path,durationMs:clip.durationMs}]}:{})});
+    if (!view.visible(this) || this.data.busy || this.data.retry || this.data.selecting || this.data.voiceState !== 'idle') return;
+    if (this.data.files.some(f => f.kind === 'voice')) { notify('移除原语音后可重新录制'); return; }
+    const attempt = textSaveFor(this);
+    await startVoice(this, (voiceState, clip) => {
+      if (!sameTextSave(this, attempt)) return;
+      this.setData({ voiceState, focused: false,
+        ...(clip ? { files: [...this.data.files, { id: clip.id, kind: 'voice', local: clip.path, durationMs: clip.durationMs }] } : {}) });
     });
   },
+  finishRecording() { stopVoice(this); },
+  cancelRecording() { cancelVoice(this); },
   async openMedia(event:MiniEvent<{id:string}>) {
+    if (this.data.voiceState !== 'idle') return;
     const file=this.data.files.find(f=>f.id===event.detail.id);
     if(!file||file.kind!=='image')return;
     try {await openImage(file,()=>view.visible(this));} catch(error){if(view.visible(this))showError(error);}
   },
   removeMedia(event:MiniEvent<{id:string}>) {
-    if(this.data.busy||this.data.retry)return;
+    if (this.data.busy || this.data.retry || this.data.voiceState !== 'idle') return;
     mediaDraft(this).remove(sessionView().revision,event.detail.id);
     this.setData({files:this.data.files.filter(f=>f.id!==event.detail.id)});
   },

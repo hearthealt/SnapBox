@@ -1,0 +1,15 @@
+@import "../../styles/controls.wxss";
+
+:host { display: block; }
+.voice-bar { display: flex; align-items: center; gap: 6px; min-height: 48px; padding: 0 2px; border-radius: 14px; background: #eef1f4; color: #485563; }
+.voice-live { background: #fbeff1; color: #694952; }
+.sb-button.voice-cancel { flex: none; min-width: 48px; min-height: 44px; font-size: 14px; border-radius: 12px; }
+.voice-status { display: flex; flex: 1; align-items: center; justify-content: center; min-width: 0; gap: 7px; font-size: 13px; white-space: nowrap; }
+.voice-pending .voice-status { padding-right: 54px; }
+.voice-wait { box-sizing: border-box; flex: none; width: 12px; height: 12px; border: 2px solid #cdd6de; border-top-color: #596a7a; border-radius: 50%; animation: voice-spin .7s linear infinite; }
+@keyframes voice-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .voice-wait { animation: none; } }
+.voice-dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: #ad3249; }
+.voice-time { color: #702337; font-size: 17px; line-height: 1.2; font-weight: 650; font-variant-numeric: tabular-nums; }
+.sb-button.voice-finish { flex: none; min-width: 76px; min-height: 44px; gap: 7px; padding: 0 10px; border-radius: 12px; background: #a52940; color: #fff; font-size: 14px; font-weight: 600; }
+.voice-stop { flex: none; width: 8px; height: 8px; border-radius: 2px; background: currentColor; }

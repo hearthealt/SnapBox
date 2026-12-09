@@ -1,0 +1,4 @@
+.capture-bar { display: flex; align-items: center; gap: 4px; min-height: 48px; }
+.sb-button.capture-action { flex: none; width: 48px; height: 48px; min-width: 48px; min-height: 48px; border-radius: 12px; }
+.capture-face { display: flex; align-items: center; justify-content: center; width: 34px; height: 34px; border-radius: 11px; background: #f0f2f4; }
+.capture-pressed .capture-face { background: #dfe6ed; }

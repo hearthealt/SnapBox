@@ -3,11 +3,12 @@
 .media-tile { position:relative; display:flex; align-items:center; width:134rpx; min-height:134rpx; border-radius:16rpx; background:#eeeef1; }
 .sb-button.open-photo { width:134rpx; height:134rpx; border-radius:16rpx; overflow:hidden; }
 .media-photo { width:100%; height:100%; }
-.media-voice { width:auto; min-height:44px; padding:0 42px 0 8rpx; }
+.media-tile.media-voice { width:auto; min-height:44px; gap:4px; background:transparent; }
 .sb-button.voice-retry { min-height:44px; padding:0 14rpx; }
 .sb-button.remove-media { position:absolute; top:0; right:0; z-index:1; height:36px; width:36px; border-radius:14rpx; background:rgba(255,255,255,.94); }
 .media-status { position:absolute; bottom:4rpx; left:4rpx; padding:3rpx 8rpx; border-radius:8rpx; background:#202022; color:#fff; font-size:20rpx; pointer-events:none; }
-.media-voice .media-status { position:static; margin-left:6rpx; }
+.media-voice .media-status { position:static; }
+.media-voice .sb-button.remove-media { position:static; width:44px; height:44px; }
 
 
 /* 详情的大图模式不改首页和编辑页的附件缩略图尺寸。 */
@@ -18,7 +19,4 @@
 .gallery-cover .media-tile { width: 100%; }
 .gallery-cover .sb-button.open-photo { height: 326rpx; }
 .gallery-open-label { font-size: 24rpx; color: #53565d; }
-.gallery .media-voice { box-sizing: border-box; width: 100%; min-height: 44px; padding: 0 8rpx 6rpx; background: #f4f4f6; }
-
-.gallery .album-tile { flex-direction: column; overflow: hidden; }
-.sb-button.album-action { width: 100%; min-height: 44px; padding: 0 4rpx; color: #41444d; font-size: 24rpx; border-radius: 0; }
+.gallery .media-tile.media-voice { width: 100%; background: transparent; }

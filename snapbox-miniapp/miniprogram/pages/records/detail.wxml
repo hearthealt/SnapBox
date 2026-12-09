@@ -12,7 +12,7 @@
         </view>
         <text wx:if="{{record.content}}" class="body-text" user-select="true">{{record.content}}</text>
         <view wx:if="{{files.length}}" class="detail-attachments">
-          <attachment-strip items="{{files}}" layout="{{record.attachmentLayout}}" bind:open="openMedia" album="{{true}}" saving="{{albumSaving}}" bind:savephoto="savePhoto" />
+          <attachment-strip items="{{files}}" layout="{{record.attachmentLayout}}" bind:open="openMedia" image-menu="{{true}}" preparing="{{preparingPhoto}}" bind:photomenu="openPhotoMenu" />
           <view class="attachment-text" wx:if="{{textRows.length || textError}}">
             <view wx:for="{{textRows}}" wx:key="attachmentId" class="attachment-text-item">
               <view class="attachment-text-line">

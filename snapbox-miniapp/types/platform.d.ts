@@ -9,6 +9,7 @@ type MiniSwitch = MiniEvent<{ value: boolean }>;
 type TimerId = ReturnType<typeof setTimeout>;
 declare function setTimeout(callback: () => void, delay?: number): number;
 declare function clearTimeout(timer: number): void;
+declare const console: { info(...args: unknown[]): void };
 
 interface PageContext<D> { data: D; setData(values: Partial<D>, callback?: () => void): void }
 declare function Page<D extends object, M extends object>(options: { data: D } & M & ThisType<PageContext<D> & M>): void;
@@ -30,6 +31,7 @@ interface WxFileSystem {
   copyFileSync(source: string, destination: string): void;
   writeFileSync(path: string, data: string, encoding: 'utf8'): void;
   readFileSync(path: string, encoding: 'utf8'): string;
+  readFileSync(path: string, encoding: undefined, position: number, length: number): ArrayBuffer;
   renameSync(from: string, to: string): void;
   statSync(path: string): { size: number };
   readdirSync(path: string): string[];
@@ -110,7 +112,8 @@ declare const wx: {
   chooseImage(options: { count: number; sourceType: ['album', 'camera'];
     success: (result: { tempFiles: { path: string; size: number }[] }) => void; fail: (error: WxFailure) => void }): void;
   saveImageToPhotosAlbum?(options: { filePath: string; success: () => void; fail: (error: WxFailure) => void }): void;
-  previewImage(options: { urls: string[]; current?: string; fail?: (error: WxFailure) => void }): void;
+  previewImage(options: { urls: string[]; current?: string; showmenu?: boolean; fail?: (error: WxFailure) => void }): void;
+  showShareImageMenu?(options: { path: string; success: () => void; fail: (error: WxFailure) => void }): void;
   chooseMessageFile?(options: { count: number; type: 'file'; extension: string[]; success(result: { tempFiles: { path: string; name: string; size: number }[] }): void; fail(error: WxFailure): void }): void;
   shareFileMessage?(options: { filePath: string; fileName?: string; success?: () => void; fail?: (error: WxFailure) => void; complete?: () => void }): void;
   getSetting(options: { success: (result: WxRecordSettings) => void; fail: (error: WxFailure) => void }): void;

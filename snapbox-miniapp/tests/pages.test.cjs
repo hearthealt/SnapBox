@@ -121,7 +121,7 @@ test('各入口打开已注册的账号资料页；跳转失败有提示，不�
   assert.equal(ui.calls.length, 0);
 });
 
-test('登录先确认资料，选头像不申请登录；上传失败可重试，重新登录读取本人资料', async () => {
+test('首次登录须填齐资料；保存失败可重试，退出后已有账号直接读取原头像昵称', async () => {
   const ui = fixtureWx();
   const auth = await load('state/session.ts');
   const mine = await mount('pages/mine/index');
@@ -152,21 +152,46 @@ test('登录先确认资料，选头像不申请登录；上传失败可重试�
   assert.equal(ui.urls.at(-1), '/pages/account/index');
   account.onLoad();
   account.onShow();
+  const form = (nickname) => ({ detail: { value: { nickname } } });
+  assert.equal(account.data.nicknameReady, false);
+  await account.confirm(form(''));
+  assert.equal(account.data.error, '请先选择头像并填写昵称');
+
+  account.updateNickname(input('  收纳员 📎  '));
+  assert.equal(account.data.nicknameReady, true);
   account.chooseAvatar({ detail: { avatarUrl: 'https://example.invalid/remote.jpg' } });
   assert.equal(account.data.selectedAvatar, '');
+  await account.confirm(form('收纳员 📎'));
+  assert.equal(account.data.error, '请先选择头像');
+
   const filePath = 'wxfile://tmp_avatar.png';
-  account.chooseAvatar({ detail: { avatarUrl: filePath } });
+  const chooseAvatar = () => account.chooseAvatar({ detail: { avatarUrl: filePath } });
+  chooseAvatar();
   assert.equal(account.data.selectedAvatar, filePath);
+  // 即使先前的输入事件认为昵称有效，仍以最终表单为准。
+  await account.confirm(form('  '));
+  assert.equal(account.data.error, '请填写昵称');
+  assert.equal(account.data.nicknameReady, false);
+  account.updateNickname(input('名'.repeat(33)));
+  await account.confirm(form('名'.repeat(33)));
+  assert.match(account.data.nicknameError, /32/);
+  assert.equal(account.data.nicknameReady, false);
+  account.updateNickname(input('  收纳员 📎  '));
+  assert.equal(account.data.nicknameError, '');
+  account.undoAvatar();
+  await account.confirm(form(account.data.nickname));
+  assert.equal(account.data.error, '请先选择头像');
+  chooseAvatar();
   assert.equal(ui.logins, 0);
   assert.equal(ui.calls.length, 0);
   assert.equal(uploads.length, 0);
 
-  const form = { detail: { value: { nickname: '  收纳员 📎  ' } } };
-  await account.confirm(form);
+  await account.confirm(form(account.data.nickname));
   assert.match(account.data.error, /已登录，资料未保存.*2 MB/);
   assert.equal(ui.back, 0);
   const revision = auth.sessionView().revision;
-  await account.confirm(form);
+  assert.equal(account.data.selectedAvatar, filePath);
+  await account.confirm(form(account.data.nickname));
   assert.equal(ui.logins, 1);
   assert.equal(ui.back, 1);
   assert.equal(auth.sessionView().revision, revision);
@@ -188,20 +213,55 @@ test('登录先确认资料，选头像不申请登录；上传失败可重试�
   assert.equal(ui.logins, 1);
   assert.equal(uploads.length, 2);
   edit.onUnload();
-  await auth.signOut();
+  await mine.logout();
+  assert.equal(auth.sessionView().profile, null);
   assert.equal(mine.data.avatar, '');
+  assert.equal(ui.storage.size, 0);
+  const callsAfterLogout = ui.calls.length;
   const next = await mount('pages/account/index');
   next.onLoad();
   next.onShow();
-  await next.confirm({ detail: { value: { nickname: '' } } });
+  assert.equal(next.data.selectedAvatar, '');
+  assert.equal(next.data.nickname, '');
+  await Promise.all([next.loginExisting(), next.loginExisting()]);
+  assert.equal(ui.logins, 2, '用户主动重新验证一次当前微信账号');
+  assert.equal(ui.back, 3);
+  assert.equal(next.data.signedIn, true);
   assert.equal(mine.data.nickname, '整理员');
   await tick();
   assert.equal(mine.data.avatar, downloaded);
-  assert.equal(uploads.length, 2);
+  assert.equal(uploads.length, 2, '重新登录不上传头像');
+  assert.equal(ui.calls.slice(callsAfterLogout).some(({path, method}) => path === '/api/v1/user/profile' && method !== 'GET'), false);
   assert.equal(ui.storage.size, 1);
-  await auth.signOut();
   next.onUnload();
   mine.onUnload();
+  await auth.signOut();
+});
+
+test('没有存好资料的微信账号不能经已有账号入口跳过首次设置', async () => {
+  const ui = fixtureWx();
+  const auth = await load('state/session.ts');
+  await auth.signOut();
+  ui.actor = 'b';
+  const account = await mount('pages/account/index');
+  account.onLoad(); account.onShow();
+  await account.loginExisting();
+  assert.match(account.data.error, /先完善资料，再点「首次登录」/);
+  assert.equal(account.data.signedIn, false);
+  assert.equal(account.data.working, false);
+  assert.equal(auth.sessionView().profile, null);
+  assert.equal(ui.storage.size, 0);
+  assert.equal(ui.back, 0);
+  assert.equal(ui.logins, 1);
+  assert.equal(ui.uploads.length, 0);
+  assert.deepEqual(ui.calls.slice(-3).map(({path, method}) => [method, path]), [
+    ['POST', '/api/v1/auth/wechat'], ['GET', '/api/v1/user/profile'], ['POST', '/api/v1/auth/logout'],
+  ]);
+  assert.equal(ui.calls.at(-1).authorization, 'Bearer '+'b'.repeat(43));
+  await account.confirm({detail:{value:{nickname:''}}});
+  assert.equal(account.data.error, '请先选择头像并填写昵称');
+  assert.equal(ui.logins, 1);
+  account.onUnload();
 });
 
 test('首页、收纳、详情、我的串起登录、文字保存与退出；只缓存登录凭证', async () => {
@@ -246,10 +306,21 @@ test('首页、收纳、详情、我的串起登录、文字保存与退出；�
   const account = await mount('pages/account/index');
   account.onLoad();
   account.onShow();
-  const form = { detail: { value: { nickname: '' } } };
+  const filePath = 'wxfile://tmp_integration_avatar.png';
+  ui.files.set(filePath, '测试头像');
+  ui.handleUpload = ({path, authorization}) => {
+    assert.equal(path, filePath);
+    assert.equal(authorization, 'Bearer '+'a'.repeat(43));
+    return success(fixtures.a);
+  };
+  account.chooseAvatar({ detail: { avatarUrl: filePath } });
+  account.updateNickname(input(fixtures.a.nickname));
+  const form = { detail: { value: { nickname: fixtures.a.nickname } } };
   await Promise.all([account.confirm(form), account.confirm(form)]);
   assert.equal(ui.logins, 1);
+  assert.equal(ui.uploads.length, 1);
   assert.equal(ui.back, 1);
+  ui.files.delete(filePath); // 模拟微信清理选头像返回的临时文件。
   account.onUnload();
   mine.onShow();
   assert.equal(mine.data.nickname, fixtures.a.nickname);
@@ -948,8 +1019,9 @@ test('语音播放器显示时长，切页或播放结束后释放播放器', as
     players.push(player);
     return player;
   };
-  const clip = { ...component.methods, data: { ...component.data, path: recording.tempFilePath },
-    setData(patch) { Object.assign(this.data, patch); } };
+  const events = [];
+  const clip = { ...component.methods, data: { ...component.data, path: recording.tempFilePath, removable: true, locked: false },
+    setData(patch) { Object.assign(this.data, patch); }, triggerEvent(name) { events.push(name); } };
   component.observers.durationMs.call(clip, recording.duration);
   assert.equal(clip.data.time, '0:05');
   clip.toggle();
@@ -962,6 +1034,15 @@ test('语音播放器显示时长，切页或播放结束后释放播放器', as
   component.pageLifetimes.hide.call(clip);
   assert.equal(clip.data.playing, false);
   assert.equal(players[1].destroyed, true);
+  clip.toggle();
+  clip.data.locked = true;
+  clip.remove();
+  assert.equal(clip.data.playing, true);
+  assert.deepEqual(events, []);
+  clip.data.locked = false;
+  clip.remove();
+  assert.equal(players[2].destroyed, true);
+  assert.deepEqual(events, ['remove']);
 });
 
 test('详情主动触发 OCR 和转写，展示结果；隐藏后旧结果不落到页面', async () => {
@@ -1091,45 +1172,141 @@ test('注销先确认和重新验微信身份；失败保留内容，成功只�
   settings.onUnload();
 });
 
-test('详情保存到相册鉴权取原图；拒绝时提示权限，页面离开后不继续写入', async () => {
-  const ui=fixtureWx(), auth=await load('state/session.ts');
+async function mountPhotoDetail(receiveOriginal = queueMicrotask) {
+  const ui = fixtureWx(), auth = await load('state/session.ts');
   await auth.signOut(); await auth.signIn();
-  const id='321', original='/api/v1/attachments/'+id+'/content';
-  const row={...summary,content:'图片',note:'',zoneId:fixtures.a.zoneId,updatedAt:createdAt,attachmentCount:1,
-    attachments:[{id,kind:'image',path:original,thumbnailPath:original+'?variant=thumb',durationMs:0}],tagIds:[]};
-  ui.handle=(req,base) => req.path==='/api/v1/records/'+row.id ? success(row) : base();
-  let delayed, pause=false, writes=0, opened=0;
-  const fetched=[];
-  wx.downloadFile=(options) => {
-    const url=new URL(options.url);
-    assert.equal(options.header.Authorization,'Bearer '+'a'.repeat(43));
+  const id = '321', original = '/api/v1/attachments/'+id+'/content', thumb = original+'?variant=thumb';
+  const originalFile = 'wxfile://original.jpg';
+  const row = {...summary, content:'图片', note:'', zoneId:fixtures.a.zoneId, updatedAt:createdAt, attachmentCount:1,
+    attachments:[{id, kind:'image', path:original, thumbnailPath:thumb, durationMs:0}], tagIds:[]};
+  ui.handle = (req, base) => req.path === '/api/v1/records/'+row.id ? success(row) : base();
+  const fetched = [];
+  wx.downloadFile = (options) => {
+    const url = new URL(options.url);
+    assert.equal(options.header.Authorization, 'Bearer '+ui.actor.repeat(43));
     fetched.push(url.pathname+url.search);
-    const done=()=>options.success({statusCode:200,tempFilePath:url.search?'wxfile://thumb.jpg':'wxfile://original.jpg'});
-    if(!url.search&&pause) delayed=done; else queueMicrotask(done);
+    const done = () => options.success({statusCode:200, tempFilePath:url.search?'wxfile://thumb.jpg':originalFile});
+    if (url.search) queueMicrotask(done); else receiveOriginal(done);
     return {abort(){}};
   };
-  wx.getSetting=({success})=>success({authSetting:{'scope.writePhotosAlbum':false}});
-  wx.openSetting=()=>{opened++;};
-  wx.saveImageToPhotosAlbum=(options)=>{
-    assert.equal(options.filePath,'wxfile://original.jpg');
-    if(++writes===1) options.fail({errMsg:'saveImageToPhotosAlbum:fail auth deny'});
+  const detail = await mount('pages/records/detail');
+  detail.onLoad({id:row.id}); detail.onShow(); await tick();
+  return {ui, auth, detail, id, original, thumb, originalFile, fetched,
+    press: () => detail.openPhotoMenu({detail:{id}}),
+    close: async () => { detail.onUnload(); await auth.signOut(); }};
+}
+
+test('详情长按只打开微信原生菜单，点按放大仍启用长按菜单', async () => {
+  const { detail, id, original, thumb, originalFile, fetched, close } = await mountPhotoDetail();
+  const menus = [];
+  let writes = 0, shares = 0, sheets = 0, preview;
+  wx.showShareImageMenu = (options) => menus.push(options);
+  wx.showActionSheet = ({fail}) => { sheets++; fail({errMsg:'cancel'}); };
+  wx.saveImageToPhotosAlbum = ({success:done}) => { writes++; done(); };
+  wx.shareFileMessage = ({complete}) => { shares++; complete(); };
+  wx.previewImage = (options) => { preview = options; };
+  const { methods } = await register('components/attachment-strip/index', 'Component');
+  let dispatched;
+  const strip = { ...methods, data: { items: detail.data.files, imageMenu: false, preparing: '' },
+    triggerEvent(name, media) {
+      if (name === 'open') dispatched = detail.openMedia({ detail: media });
+      if (name === 'photomenu') dispatched = detail.openPhotoMenu({ detail: media });
+    },
+  };
+  const longPress = (target = id) => {
+    dispatched = undefined;
+    strip.openPhotoMenu(dataset({ id: target }));
+    return dispatched;
+  };
+  assert.equal(longPress(), undefined, '首页和编辑页不启用图片菜单');
+  strip.data.imageMenu = true;
+  assert.equal(longPress('not-an-image'), undefined);
+  const opening = longPress(); await tick();
+  assert.deepEqual(fetched, [thumb, original]);
+  assert.equal(menus.length, 1);
+  assert.equal(menus[0].path, originalFile);
+  await longPress();
+  assert.equal(menus.length, 1, '菜单未结束时不重复打开');
+  assert.equal(preview, undefined, '长按不同时打开大图');
+  menus[0].fail({errMsg:'showShareImageMenu:fail cancel'}); await opening;
+  const reopened = longPress(); await tick();
+  assert.equal(menus.length, 2);
+  menus[1].success(); await reopened;
+  assert.deepEqual([sheets, writes, shares], [0, 0, 0], '原生取消不兜底，长按也不直接保存或分享');
+  strip.open(dataset({id})); await dispatched;
+  assert.deepEqual(preview.urls, [originalFile]);
+  assert.equal(preview.current, originalFile);
+  assert.equal(preview.showmenu, true);
+  await close();
+});
+
+test('原生菜单不可用时，点选才保存原图或分享，取消不操作', async () => {
+  const { ui, originalFile, press, close } = await mountPhotoDetail();
+  let sheet, modal, opened = 0;
+  const shares = [], writes = [];
+  wx.showShareImageMenu = ({fail}) => fail({errMsg:'showShareImageMenu:fail not supported'});
+  wx.showActionSheet = (options) => { sheet = options; };
+  wx.getSetting = ({success}) => success({authSetting:{'scope.writePhotosAlbum':false}});
+  wx.showModal = (options) => { modal = options; };
+  wx.openSetting = ({success}) => { opened++; success({authSetting:{'scope.writePhotosAlbum':true}}); };
+  wx.saveImageToPhotosAlbum = (options) => {
+    writes.push(options.filePath);
+    if (writes.length === 1) options.fail({errMsg:'saveImageToPhotosAlbum:fail auth deny'});
     else options.success();
   };
-  const detail=await mount('pages/records/detail');
-  detail.onLoad({id:row.id}); detail.onShow(); await tick();
-  const event={detail:{id}};
-  await detail.savePhoto(event);
-  assert.deepEqual(fetched,[original+'?variant=thumb',original]);
-  assert.equal(opened,1);
-  await detail.savePhoto(event);
-  assert.equal(writes,2);
-  assert.equal(ui.toasts.at(-1),'已保存到相册');
-  pause=true;
-  const late=detail.savePhoto(event);
-  assert.equal(typeof delayed,'function');
-  detail.onHide(); delayed(); await late;
-  assert.equal(writes,2);
-  detail.onUnload(); await auth.signOut();
+  wx.shareFileMessage = ({filePath, complete}) => { shares.push(filePath); complete(); };
+
+  let menu = press(); await tick();
+  assert.deepEqual(sheet.itemList, ['保存到相册', '分享给朋友']);
+  assert.equal(writes.length, 0);
+  sheet.fail({errMsg:'showActionSheet:fail cancel'}); await menu;
+  assert.equal(writes.length, 0);
+  assert.equal(shares.length, 0);
+
+  menu = press(); await tick();
+  sheet.success({tapIndex:1}); await menu;
+  assert.deepEqual(shares, [originalFile]);
+  assert.equal(writes.length, 0, '分享不写入相册');
+
+  menu = press(); await tick();
+  sheet.success({tapIndex:0}); await tick();
+  assert.deepEqual(writes, [originalFile]);
+  assert.match(modal.content, /长按图片，再选「保存到相册」/);
+  modal.success({confirm:true, cancel:false}); await menu;
+  assert.equal(opened, 1);
+  assert.equal(writes.length, 1, '授权后不自动重试保存');
+
+  menu = press(); await tick();
+  sheet.success({tapIndex:0}); await menu;
+  assert.deepEqual(writes, [originalFile, originalFile]);
+  assert.equal(ui.toasts.at(-1), '已保存到相册');
+  await close();
+});
+
+test('详情图片菜单丢弃离页后下载完成的原图和换号后的菜单选择', async () => {
+  let delayed, pause = true, nativeMenus = 0, writes = 0, sheet;
+  const { ui, auth, detail, press, close } = await mountPhotoDetail((done) => {
+    if (pause) delayed = done; else queueMicrotask(done);
+  });
+  wx.showShareImageMenu = ({success}) => { nativeMenus++; success(); };
+  wx.saveImageToPhotosAlbum = ({success}) => { writes++; success(); };
+  wx.showActionSheet = (options) => { sheet = options; };
+
+  const late = press(); await tick();
+  assert.equal(typeof delayed, 'function');
+  detail.onHide(); detail.onShow(); await tick();
+  delayed(); await late;
+  assert.equal(nativeMenus, 0, '再次进入也不弹出上次的图片菜单');
+  assert.equal(detail.data.preparingPhoto, '');
+
+  pause = false;
+  delete wx.showShareImageMenu;
+  const oldMenu = press(); await tick();
+  assert.deepEqual(sheet.itemList, ['保存到相册']);
+  await auth.signOut(); ui.actor = 'b'; await auth.signIn(); await tick();
+  sheet.success({tapIndex:0}); await oldMenu;
+  assert.equal(writes, 0, '不保存上一账号的图片');
+  await close();
 });
 
 test('编辑可单独改识别字段、清空误识别、恢复自动且不改正文', async () => {

@@ -1,14 +1,15 @@
 <view class="attachments {{layout === 'compact' ? '' : 'gallery'}} {{layout === 'cover' ? 'gallery-cover' : ''}}" wx:if="{{items.length}}">
-  <view wx:for="{{items}}" wx:key="id" class="media-tile {{item.kind === 'voice' ? 'media-voice' : (album ? 'album-tile' : '')}}">
-    <button wx:if="{{item.kind === 'image'}}" size="mini" class="sb-button open-photo" data-id="{{item.id}}" bindtap="open" hover-class="pressed" aria-label="预览图片">
-      <image wx:if="{{item.local}}" class="media-photo" src="{{item.local}}" mode="{{layout === 'compact' ? 'aspectFill' : 'aspectFit'}}" />
+  <view wx:for="{{items}}" wx:key="id" class="media-tile {{item.kind === 'voice' ? 'media-voice' : ''}}">
+    <button wx:if="{{item.kind === 'image'}}" size="mini" class="sb-button open-photo" data-id="{{item.id}}" bindtap="open" hover-class="pressed"
+      aria-label="{{imageMenu && item.local ? '预览图片，长按打开菜单' : '预览图片'}}">
+      <image wx:if="{{imageMenu && item.local}}" class="media-photo" src="{{item.local}}" mode="aspectFit" data-id="{{item.id}}" catchlongpress="openPhotoMenu" />
+      <image wx:elif="{{item.local}}" class="media-photo" src="{{item.local}}" mode="{{layout === 'compact' ? 'aspectFill' : 'aspectFit'}}" />
       <block wx:else><sb-icon name="image" size="38" /><text wx:if="{{layout !== 'compact'}}" class="gallery-open-label">查看图片</text></block>
     </button>
-    <voice-clip wx:elif="{{item.local}}" path="{{item.local}}" duration-ms="{{item.durationMs}}" />
+    <voice-clip wx:elif="{{item.local}}" path="{{item.local}}" duration-ms="{{item.durationMs}}" removable="{{removable}}" locked="{{locked}}" data-id="{{item.id}}" bind:remove="remove" />
     <button wx:else size="mini" class="sb-button voice-retry" data-id="{{item.id}}" bindtap="open" hover-class="pressed">加载语音</button>
-    <button wx:if="{{album && item.kind === 'image'}}" size="mini" class="sb-button album-action" data-id="{{item.id}}"
-      catchtap="savePhoto" disabled="{{saving}}" loading="{{saving === item.id}}" hover-class="pressed">保存到相册</button>
-    <text wx:if="{{item.state === 'uploading' || item.state === 'failed'}}" class="media-status">{{item.state === 'uploading' ? '上传中' : '待重试'}}</text>
-    <button wx:if="{{removable}}" size="mini" class="sb-button remove-media {{locked ? 'is-disabled' : ''}}" data-id="{{item.id}}" catchtap="remove" disabled="{{locked}}" aria-label="移除附件" hover-class="pressed"><sb-icon name="close" size="25" /></button>
+    <text wx:if="{{imageMenu && preparing === item.id}}" class="media-status" role="status">加载原图</text>
+    <text wx:elif="{{item.state === 'uploading' || item.state === 'failed'}}" class="media-status">{{item.state === 'uploading' ? '上传中' : '待重试'}}</text>
+    <button wx:if="{{removable && (item.kind === 'image' || !item.local)}}" size="mini" class="sb-button remove-media {{locked ? 'is-disabled' : ''}}" data-id="{{item.id}}" catchtap="remove" disabled="{{locked}}" aria-label="移除附件" hover-class="pressed"><sb-icon name="close" size="25" /></button>
   </view>
 </view>
