@@ -1,5 +1,6 @@
 package com.snapbox.mapper;
 
+import com.snapbox.dto.RecordDtos.Duplicate;
 import com.snapbox.dto.RecordDtos.Filter;
 import com.snapbox.entity.*;
 import java.time.LocalDateTime;
@@ -9,10 +10,10 @@ import org.apache.ibatis.annotations.*;
 @Mapper
 public interface RecordMapper {
     String DETAIL="r.id,r.title,r.content,r.note,r.content_type,r.status,r.is_favorite,r.version,r.zone_id,r.created_at,r.updated_at,"
-        +"r.source_type,r.recognized_data,r.recognition_override,r.remind_at,r.deleted_at,r.purge_after,r.purge_requested_at";
+        +"r.source_type,r.recognized_data,r.recognition_override,r.remind_at,r.deleted_at,r.purge_after,r.purge_requested_at,r.reminder_repeat,r.reminder_zone";
     String SUMMARY="r.id,r.title,r.content_type,r.status,r.is_favorite,LEFT(TRIM(COALESCE(r.content,'')),120),r.version,r.created_at,"
         +"(SELECT COUNT(*) FROM sb_attachment a WHERE a.user_id=r.user_id AND a.record_id=r.id AND a.status='BOUND'),"
-        +"(SELECT a.id FROM sb_attachment a WHERE a.user_id=r.user_id AND a.record_id=r.id AND a.status='BOUND' AND a.kind='image' ORDER BY a.sort_order,a.id LIMIT 1),r.remind_at";
+        +"(SELECT a.id FROM sb_attachment a WHERE a.user_id=r.user_id AND a.record_id=r.id AND a.status='BOUND' AND a.kind='image' ORDER BY a.sort_order,a.id LIMIT 1),r.remind_at,r.reminder_repeat,r.reminder_zone";
     String LIVE="r.deleted_at IS NULL AND r.purge_requested_at IS NULL";
     String TRASH="r.id,r.user_id,r.title,r.version,r.deleted_at,r.purge_after";
 
@@ -69,13 +70,21 @@ public interface RecordMapper {
     @Update("UPDATE sb_record SET is_favorite=#{favorite},version=version+1,updated_at=#{now} WHERE user_id=#{owner} AND id=#{id}")
     void favorite(@Param("owner") long owner,@Param("id") long id,@Param("favorite") boolean favorite,@Param("now") LocalDateTime now);
 
-    @Update("UPDATE sb_record SET status=#{status},remind_at=IF(#{status}=0,remind_at,NULL),version=version+1,updated_at=#{now} WHERE user_id=#{owner} AND id=#{id}")
+    @Update("""
+        UPDATE sb_record SET status=#{status},remind_at=IF(#{status}=0,remind_at,NULL),
+          reminder_repeat=IF(#{status}=0,reminder_repeat,'once'),reminder_zone=IF(#{status}=0,reminder_zone,NULL),
+          version=version+1,updated_at=#{now} WHERE user_id=#{owner} AND id=#{id}
+        """)
     void status(@Param("owner") long owner,@Param("id") long id,@Param("status") int status,@Param("now") LocalDateTime now);
 
-    @Update("UPDATE sb_record SET remind_at=#{at,jdbcType=TIMESTAMP},version=version+1,updated_at=#{now} WHERE user_id=#{owner} AND id=#{id}")
-    void remind(@Param("owner") long owner,@Param("id") long id,@Param("at") LocalDateTime at,@Param("now") LocalDateTime now);
+    @Update("""
+        UPDATE sb_record SET remind_at=#{at,jdbcType=TIMESTAMP},reminder_repeat=#{repeat},reminder_zone=#{zone,jdbcType=VARCHAR},
+          version=version+1,updated_at=#{now} WHERE user_id=#{owner} AND id=#{id}
+        """)
+    void remind(@Param("owner") long owner,@Param("id") long id,@Param("at") LocalDateTime at,
+                @Param("repeat") String repeat,@Param("zone") String zone,@Param("now") LocalDateTime now);
 
-    @Update("UPDATE sb_record SET deleted_at=#{now},purge_after=#{until},remind_at=NULL,version=version+1,updated_at=#{now} WHERE user_id=#{owner} AND id=#{id}")
+    @Update("UPDATE sb_record SET deleted_at=#{now},purge_after=#{until},remind_at=NULL,reminder_repeat='once',reminder_zone=NULL,version=version+1,updated_at=#{now} WHERE user_id=#{owner} AND id=#{id}")
     void trash(@Param("owner") long owner,@Param("id") long id,@Param("now") LocalDateTime now,@Param("until") LocalDateTime until);
 
     @Update("UPDATE sb_record SET deleted_at=NULL,purge_after=NULL,version=version+1,updated_at=#{now} WHERE user_id=#{owner} AND id=#{id}")
@@ -98,6 +107,21 @@ public interface RecordMapper {
     @Select("SELECT "+SUMMARY+" FROM sb_record r WHERE r.user_id=#{owner} AND "+LIVE
         +" AND r.status=0 AND r.remind_at IS NOT NULL ORDER BY r.remind_at,r.id LIMIT 100")
     List<RecordSummaryRow> reminders(long owner);
+
+    @Select("SELECT CAST(r.id AS CHAR),r.title,r.status FROM sb_record r WHERE r.user_id=#{owner} AND "+LIVE
+        + " AND r.content_digest=UNHEX(SHA2(NULLIF(TRIM(#{content}),''),256)) ORDER BY r.id DESC LIMIT 5")
+    List<Duplicate> sameText(@Param("owner") long owner,@Param("content") String content);
+
+    @Select("<script>SELECT CAST(r.id AS CHAR),r.title,r.status FROM sb_record r WHERE r.user_id=#{owner} AND "+LIVE+" " + """
+        AND r.content_digest IS NULL
+        AND (SELECT COUNT(*) FROM sb_attachment a WHERE a.user_id=r.user_id AND a.record_id=r.id AND a.status='BOUND')=#{count}
+        <foreach collection="files" item="file" index="position">
+          AND EXISTS (SELECT 1 FROM sb_attachment a WHERE a.user_id=r.user_id AND a.record_id=r.id AND a.status='BOUND'
+              AND a.kind=#{file.kind} AND a.digest=#{file.digest} AND a.sort_order=#{position})
+        </foreach>
+        ORDER BY r.id DESC LIMIT 5</script>
+        """)
+    List<Duplicate> sameMedia(@Param("owner") long owner,@Param("files") List<AttachmentRow> files,@Param("count") int count);
 
     @Select("SELECT "+DETAIL+" FROM sb_record r WHERE r.user_id=#{owner} AND "+LIVE+" ORDER BY r.created_at DESC,r.id DESC LIMIT 501")
     List<RecordRow> exportRows(long owner);

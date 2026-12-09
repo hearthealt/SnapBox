@@ -26,11 +26,25 @@ public class LocalMediaText {
     private final Path model;
     private final String language;
 
-    LocalMediaText(@Value("${snapbox.media-recognition.ocr-executable:}") String ocr,
+    @org.springframework.beans.factory.annotation.Autowired
+    LocalMediaText(EmbeddedRecognitionRuntime bundled,
+                   @Value("${snapbox.media-recognition.ocr-executable:}") String ocr,
                    @Value("${snapbox.media-recognition.ffmpeg-executable:}") String ffmpeg,
                    @Value("${snapbox.media-recognition.whisper-executable:}") String whisper,
                    @Value("${snapbox.media-recognition.whisper-model:}") String model,
                    @Value("${snapbox.media-recognition.whisper-language:zh}") String language) {
+        this(choose(ocr,bundled,"tesseract/tesseract.exe","recognition-runtime/windows-x64/tesseract/tesseract.exe"),
+             choose(ffmpeg,bundled,"ffmpeg/ffmpeg.exe",""),
+             choose(whisper,bundled,"whisper/whisper-cli.exe",""),
+             choose(model,bundled,"models/ggml-base.bin",""), language);
+    }
+
+    private static String choose(String configured, EmbeddedRecognitionRuntime bundled, String relative, String fallback) {
+        if (!configured.isBlank()) return configured;
+        return bundled.directory()==null ? fallback : bundled.directory().resolve(relative).toString();
+    }
+
+    LocalMediaText(String ocr, String ffmpeg, String whisper, String model, String language) {
         Path workingDirectory = Path.of("").toAbsolutePath();
         this.tesseract = configuredPath(ocr, workingDirectory);
         this.ffmpeg = configuredPath(ffmpeg, workingDirectory);

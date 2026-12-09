@@ -10,7 +10,8 @@ public final class AuthDtos {
     public record LoginRequest(String code) {}
     public record Login(String token, String tokenType, Instant expiresAt, Profile user) {}
     public record Logout(boolean loggedOut) {}
-    public record ProfileEdit(String nickname) {}
+    public record AccountDeletion(boolean deleted) {}
+    public record ProfileEdit(String nickname, String zoneId) {}
     public record Profile(String id, String nickname, String zoneId,
                           @JsonInclude(JsonInclude.Include.NON_NULL) String avatarPath) {}
 }

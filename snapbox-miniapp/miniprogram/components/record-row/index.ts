@@ -2,10 +2,10 @@ import type { Summary } from '../../model/presentation';
 import { readMedia } from '../../state/media-draft';
 import { sessionView } from '../../state/session';
 
-type Props = { item: Summary; canComplete: boolean; canMenu: boolean; layout: 'compact' | 'catalog' | 'gallery' };
+type Props = { item: Summary & { time?: string }; canComplete: boolean; canMenu: boolean; selecting: boolean; selected: boolean; layout: 'compact' | 'catalog' | 'gallery' };
 const pending=new WeakMap<object,object>();
 Component<Props, { failed: boolean; downloaded:string }, { open():void; complete():void; menu():void; missing():void; loadCover():void }>({
-  properties:{item:{type:Object,value:{}},canComplete:{type:Boolean,value:false},canMenu:{type:Boolean,value:false},layout:{type:String,value:'compact'}},
+  properties:{item:{type:Object,value:{}},canComplete:{type:Boolean,value:false},canMenu:{type:Boolean,value:false},selecting:{type:Boolean,value:false},selected:{type:Boolean,value:false},layout:{type:String,value:'compact'}},
   data:{failed:false,downloaded:''},
   lifetimes:{attached(){this.loadCover();},detached(){pending.delete(this);}},
   observers:{'item.cover, item.coverPath'(){this.loadCover();}},

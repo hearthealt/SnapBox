@@ -31,6 +31,17 @@ public class RecordController {
         return result.replayed()?ResponseEntity.ok(body):ResponseEntity.created(URI.create("/api/v1/records/"+result.data().id())).body(body);
     }
 
+    @PostMapping(path="/batch",consumes=MediaType.APPLICATION_JSON_VALUE)
+    ApiResponse<BatchResult> batch(@RequestAttribute(AuthScope.ATTRIBUTE) AuthScope scope,@RequestBody BatchChange input,HttpServletRequest request) {
+        return ApiResponse.ok(request,records.batch(scope,input));
+    }
+
+    @PostMapping(path="/duplicates",consumes=MediaType.APPLICATION_JSON_VALUE)
+    ApiResponse<java.util.List<Duplicate>> duplicates(@RequestAttribute(AuthScope.ATTRIBUTE) AuthScope scope,
+            @RequestBody DuplicateCheck input,HttpServletRequest request) {
+        return ApiResponse.ok(request,records.duplicates(scope,input));
+    }
+
     @GetMapping("/{id}")
     ApiResponse<Detail> detail(@RequestAttribute(AuthScope.ATTRIBUTE) AuthScope scope,@PathVariable("id") String id,HttpServletRequest request) {
         return ApiResponse.ok(request,records.detail(scope,parseId(id)));
@@ -77,13 +88,13 @@ public class RecordController {
     ApiResponse<Detail> remind(@RequestAttribute(AuthScope.ATTRIBUTE) AuthScope scope,@PathVariable("id") String id,
             @RequestHeader(VERSION) String version,@RequestBody ReminderChange input,HttpServletRequest request) {
         if (input.remindAt()==null) throw ApiProblem.badRequest("缺少提醒时间");
-        return ApiResponse.ok(request,records.reminder(scope,parseId(id),version(version),input.remindAt(),input.wechatTemplateId()));
+        return ApiResponse.ok(request,records.reminder(scope,parseId(id),version(version),input.remindAt(),input.wechatTemplateId(),input.repeat()));
     }
 
     @DeleteMapping("/{id}/reminder")
     ApiResponse<Detail> clearReminder(@RequestAttribute(AuthScope.ATTRIBUTE) AuthScope scope,@PathVariable("id") String id,
             @RequestHeader(VERSION) String version,HttpServletRequest request) {
-        return ApiResponse.ok(request,records.reminder(scope,parseId(id),version(version),null,null));
+        return ApiResponse.ok(request,records.reminder(scope,parseId(id),version(version),null,null,null));
     }
 
     @GetMapping("/{id}/attachments")

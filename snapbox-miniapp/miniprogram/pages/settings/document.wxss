@@ -1,0 +1,4 @@
+.policy { padding-bottom: 24rpx; }
+.policy-section { padding: 20rpx 0; border-bottom: 1rpx solid #e8e8eb; }
+.policy-title { display: block; margin-bottom: 8rpx; color: #242426; font-size: 30rpx; font-weight: 650; }
+.policy-body { display: block; color: #4d4e54; font-size: 28rpx; line-height: 1.65; white-space: normal; overflow-wrap: anywhere; }

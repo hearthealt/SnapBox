@@ -1,4 +1,9 @@
+import { ApiError } from '../../api/http';
 import { editRecord, listTags, readRecord } from '../../api/records';
+import { cachedDetail, forgetDetail, isReadingUnavailable, offlineLibrary, rememberDetail } from '../../state/offline-cache';
+import { isKnownOffline, pendingChange, queueRecordEdit } from '../../state/outbox';
+import { RECOGNITION_FIELDS, recognitionKey } from '../../model/recognition-fields';
+import type { RecognitionFields } from '../../model/recognition-fields';
 import { TYPES } from '../../model/record';
 import type { ContentType } from '../../model/record';
 import { ask, choosePhotos, notify, showError } from '../../platform/actions';
@@ -15,11 +20,18 @@ import { resetTextSave, sameTextSave, textSaveFor } from '../../state/text-save'
 const view=new PageView();
 const accounts=new WeakMap<object,{revision:number;owner?:string;verified:boolean}>();
 const emptyDraft={title:'',content:'',note:'',canSave:false,dirty:false,busy:false,retry:false,selecting:false,voiceState:'idle' as VoiceState,
-  files:[] as DraftFile[],tagIds:[] as string[],typeIndex:0};
+  files:[] as DraftFile[],tagIds:[] as string[],typeIndex:0,
+  fieldsOpen:false,fieldsChanged:false,autoRecognized:{} as RecognitionFields,recognitionOverride:{} as RecognitionFields,
+  recognitionRows:rowsOf({}, {})};
+
+function rowsOf(auto: RecognitionFields, override: RecognitionFields) {
+  return RECOGNITION_FIELDS.map(({key,label}) => ({key,label, value:override[key] ?? auto[key] ?? '',
+    manual:override[key] !== undefined}));
+}
 const typeNames=['自动识别',...TYPES.map(t=>t.label)];
 
 Page({
-  data:{...emptyDraft,canEdit:false,editingExisting:false,id:'',version:0,loaded:false,error:'',
+  data:{...emptyDraft,canEdit:false,editingExisting:false,id:'',version:0,loaded:false,error:'',offlineCopy:false,
     tags:[] as {id:string;name:string;selected:boolean}[],typeNames},
   onLoad(query:{id?:string}) {this.setData({id:query.id||'',editingExisting:Boolean(query.id)});},
   onShow(){
@@ -29,26 +41,43 @@ Page({
       const restored=previous&&!previous.verified&&verified&&previous.owner===owner&&previous.revision+1===account.revision;
       accounts.set(this,{revision:account.revision,owner,verified});
       if(changed&&!restored){resetTextSave(this);resetMediaDraft(this);discardVoice();if(this.data.dirty)wx.disableAlertBeforeUnload?.({complete:()=>{}});}
-      this.setData({canEdit:this.data.editingExisting?verified:Boolean(owner),
-        ...(changed&&!restored?{...emptyDraft,version:0,error:'',loaded:false,tags:[]}:{})});
-      if(visible&&verified&&!this.data.loaded) void this.load();
+      this.setData({canEdit:this.data.editingExisting?Boolean(verified||offlineLibrary()):Boolean(owner),
+        ...(changed&&!restored?{...emptyDraft,version:0,error:'',loaded:false,tags:[],offlineCopy:false}:{})});
+      if(visible&&(verified||this.data.editingExisting&&this.data.canEdit)&&!this.data.loaded) void this.load();
     });
   },
   onHide(){view.hide(this);discardVoice();this.setData({voiceState:'idle'});},
   onUnload(){view.unload(this);discardVoice();resetTextSave(this);resetMediaDraft(this);accounts.delete(this);},
   async load(){
-    const {profile,revision}=sessionView();
-    if(!profile)return;
-    const live=view.latest(this);
+    const {profile,revision}=sessionView(), scope=offlineScope(), id=this.data.id;
+    if(!scope||!view.visible(this))return;
+    const live=view.latest(this), library=offlineLibrary(scope);
     this.setData({error:''});
+    if(id&&pendingChange(id)){this.setData({error:'这条记录有待同步修改，请到收纳处理'});return;}
     try {
-      const [item,tags]=await Promise.all([this.data.id?readRecord(revision,this.data.id):null,listTags(revision).catch(()=>[])]);
+      let item=id?cachedDetail(id,scope):undefined, tags=library?.tags??[], offlineCopy=!profile||isKnownOffline();
+      if(!offlineCopy){
+        try {
+          const [latest, serverTags]=await Promise.all([id?readRecord(revision,id):null,listTags(revision).catch(()=>tags)]);
+          if(!live())return;
+          if(latest){item=latest;rememberDetail(revision,latest);}
+          tags=serverTags;
+        }catch(error){
+          if(!live())return;
+          if(error instanceof ApiError&&(error.status===404||error.status===403))forgetDetail(scope,id);
+          if(!item||!isReadingUnavailable(error))throw error;
+          offlineCopy=true;
+        }
+      }
+      if(id&&!item)throw new Error('未下载这条记录，请联网后编辑');
       if(!live())return;
       const files=item?storedFiles(item.attachments):[],tagIds=item?.tagIds||[];
-      this.setData({loaded:true,...(item?{files,tagIds}:{}),tags:tags.map(t=>({...t,selected:tagIds.includes(t.id)})),
+      this.setData({loaded:true,offlineCopy,...(item?{files,tagIds}:{}),tags:tags.map(t=>({...t,selected:tagIds.includes(t.id)})),
         ...(item?{title:item.title,content:item.content,note:item.note,version:item.version,typeIndex:item.contentType+1,
+          autoRecognized:item.autoRecognized, recognitionOverride:item.recognitionOverride,
+          recognitionRows:rowsOf(item.autoRecognized,item.recognitionOverride),
           canSave:Boolean(item.content.trim()||files.length)}:{})});
-      loadFilePreviews(revision,files,(id,local)=>{if(live())this.setData({files:this.data.files.map(f=>f.id===id?{...f,local}:f)});});
+      loadFilePreviews(revision,files,(id,local)=>{if(live())this.setData({files:this.data.files.map(f=>f.id===id?{...f,local}:f)});},offlineCopy);
     } catch(error){if(live())this.setData({error:error instanceof Error?error.message:'加载失败'});}
   },
   updateDraft(patch:Partial<typeof emptyDraft>){
@@ -61,6 +90,21 @@ Page({
   changeContent(event:MiniInput){this.updateDraft({content:event.detail.value});},
   changeNote(event:MiniInput){this.updateDraft({note:event.detail.value});},
   changeType(event:MiniInput){this.updateDraft({typeIndex:Number(event.detail.value)});},
+  toggleFields(){if(this.data.editingExisting&&!this.data.busy)this.setData({fieldsOpen:!this.data.fieldsOpen});},
+  changeField(event:MiniInput){
+    const key=recognitionKey(event.currentTarget.dataset.key);
+    if(!key)return;
+    // 空字符串表示明确隐藏误识别的字段；不修改原文。
+    const recognitionOverride={...this.data.recognitionOverride,[key]:event.detail.value};
+    this.updateDraft({recognitionOverride,fieldsChanged:true,recognitionRows:rowsOf(this.data.autoRecognized,recognitionOverride)});
+  },
+  resetField(event:MiniEvent){
+    const key=recognitionKey(event.currentTarget.dataset.key);
+    if(!key)return;
+    const recognitionOverride={...this.data.recognitionOverride};
+    delete recognitionOverride[key];
+    this.updateDraft({recognitionOverride,fieldsChanged:true,recognitionRows:rowsOf(this.data.autoRecognized,recognitionOverride)});
+  },
   toggleTag(event:MiniEvent){
     if(this.data.busy||this.data.retry||!this.data.loaded)return;
     const id=String(event.currentTarget.dataset.id),old=this.data.tagIds;
@@ -94,8 +138,8 @@ Page({
     const file=this.data.files.find(f=>f.id===event.detail.id); if(!file)return;
     const live=view.latest(this);
     try {
-      if(file.kind==='image') await openImage(file,live);
-      else if(file.remote){const local=await readMedia(sessionView().revision,file.remote);if(live())this.setData({files:this.data.files.map(f=>f.id===file.id?{...f,local}:f)});}
+      if(file.kind==='image') await openImage(file,live,this.data.offlineCopy||isKnownOffline());
+      else if(file.remote){const local=await readMedia(sessionView().revision,file.remote,this.data.offlineCopy||isKnownOffline());if(live())this.setData({files:this.data.files.map(f=>f.id===file.id?{...f,local}:f)});}
     } catch(error){if(live())showError(error);}
   },
   removeMedia(event:MiniEvent<{id:string}>){
@@ -104,11 +148,11 @@ Page({
     this.updateDraft({files:this.data.files.filter(f=>f.id!==event.detail.id)});
   },
   async save(){
-    const account=sessionView();
+    const account=sessionView(), scope=offlineScope();
     if(!this.data.canEdit||this.data.busy||this.data.selecting||this.data.voiceState!=='idle'||!this.data.canSave
-      ||(this.data.editingExisting&&(!this.data.version||!account.profile)))return;
-    const attempt=textSaveFor(this),{title,content,note,tagIds,typeIndex,id,version,files}=this.data;
-    const current=()=>sameTextSave(this,attempt);
+      ||(this.data.editingExisting&&(!this.data.version||!scope)))return;
+    const attempt=textSaveFor(this),{title,content,note,tagIds,typeIndex,id,version,files,fieldsChanged,recognitionOverride}=this.data;
+    const current=()=>sameTextSave(this,attempt)&&sessionView().revision===account.revision;
     this.setData({busy:true});
     try{
       const upload=()=>mediaDraft(this).prepare(account.revision,files,(mediaId,state)=>{
@@ -116,13 +160,29 @@ Page({
       });
       const body={content,title,note,tagIds,sourceType:files.length?2 as const:0 as const,
         ...(typeIndex?{contentType:(typeIndex-1) as ContentType}:{})};
-      let result:'online'|'offline'='online';
-      if(id){
-        const attachmentIds=await upload();
-        if(!current())return;
-        await editRecord(account.revision,id,version,{...body,attachmentIds});
+      let result:'online'|'offline'|'cancelled'='online';
+      if(id&&scope){
+        if(pendingChange(id))throw new Error('这条记录有待同步修改，请到收纳处理');
+        const overrides = fieldsChanged ? Object.fromEntries(Object.entries(recognitionOverride).map(([key,value]) => [key,value.trim()])) : undefined;
+        const draft={...body,recognitionOverride:overrides};
+        let attachmentIds: string[]|undefined;
+        let queued=this.data.offlineCopy||!account.profile||isKnownOffline();
+        if(!queued){
+          try {
+            attachmentIds=await upload();
+            if(!current())return;
+            rememberDetail(account.revision,await editRecord(account.revision,id,version,{...draft,attachmentIds}));
+          }catch(error){ if(!current()||!isReadingUnavailable(error))throw error; queued=true; }
+        }
+        if(queued){
+          if(!current())return;
+          // 回执丢失时沿用已经拿到的附件 ID 和旧记录版本，绝不盲写新版本。
+          const queuedFiles=attachmentIds?files.map((file,i)=>({...file,serverId:attachmentIds![i]})):files;
+          await queueRecordEdit(scope,{id,version},draft,queuedFiles);
+          result='offline';
+        }
       } else result=await saveNew(attempt,body,files,upload,current);
-      if(!sameTextSave(this,attempt))return;
+      if(result==='cancelled'||!sameTextSave(this,attempt))return;
       resetMediaDraft(this);
       this.setData(emptyDraft);
       const done=()=>{if(view.visible(this)&&sameTextSave(this,attempt)){notify(result==='offline'?'已存本机，待同步':'已保存',true);backToInbox();}};

@@ -4,7 +4,7 @@
 
 ## 本机运行
 
-1. 准备 Java 21、Maven 3.9.x、MySQL 8。全新库执行 [首版全量 SQL](database/snapbox-v1.sql)，已有首版库按[升级说明](database/README.md)增量补齐 `sb_attachment`，不重跑建表。
+1. 准备 Java 21、Maven 3.9.x、MySQL 8。全新库执行 [首版全量 SQL](database/snapbox-v1.sql)，已有首版库按[升级说明](database/README.md)核对 V2 识别列、V3 备份恢复回执表及 V4 循环提醒与重复提示字段，不重跑全量 SQL。
 2. 若尚无 `snapbox-server/.env`，复制 `.env.example` 后填自己的配置：
 
    | 配置 | 用途 |
@@ -15,13 +15,14 @@
    | `SNAPBOX_WECHAT_APP_ID` / `SNAPBOX_WECHAT_APP_SECRET` | 相同小程序的真实登录凭据；只在服务端设置 |
    | `SNAPBOX_CURSOR_SECRET` | `test`/`prod` 用 32–64 随机字节的标准 Base64 字符串；本机可用临时密钥 |
    | `SNAPBOX_MEDIA_DIR` | 私有文件目录；留空默认 `snapbox-server/media-data/` |
-   | `SNAPBOX_OCR_EXECUTABLE` | 可选覆盖；默认用 `recognition-runtime/windows-x64/tesseract/tesseract.exe` 及同目录的中英文语言包 |
-   | `SNAPBOX_FFMPEG_EXECUTABLE` / `SNAPBOX_WHISPER_EXECUTABLE` / `SNAPBOX_WHISPER_MODEL` | 可选覆盖；默认由下载脚本生成 `recognition-runtime/paths.properties`，不必填绝对路径，见[目录说明](recognition-runtime/README.md) |
+   | `SNAPBOX_OCR_EXECUTABLE` | 可选覆盖；内置 JAR 自带 OCR 和中英文语言包，普通 JAR 默认读 `recognition-runtime/windows-x64/tesseract/tesseract.exe` |
+   | `SNAPBOX_FFMPEG_EXECUTABLE` / `SNAPBOX_WHISPER_EXECUTABLE` / `SNAPBOX_WHISPER_MODEL` | 可选覆盖；内置 JAR 自带 FFmpeg、Whisper 和多语言模型，普通 JAR 可使用下载脚本生成的相对路径，见[目录说明](recognition-runtime/README.md) |
+   | `SNAPBOX_RECOGNITION_CACHE_DIR` | 仅内置 JAR：缓存解包位置，默认当前工作目录下 `.snapbox-recognition/`；不用公网媒体目录 |
    | `SNAPBOX_WECHAT_REMINDERS_ENABLED` / `SNAPBOX_WECHAT_REMINDER_TEMPLATE_ID` / `SNAPBOX_WECHAT_REMINDER_TARGET_STATE` | 可选微信提醒；默认关闭，按[提醒专项](../docs/08-提醒与微信订阅消息.md)配置 |
 
    `.env` 每行 `KEY=value`，不加 `export` 或引号。已有文件不要覆盖。环境变量可以覆盖 `.env`，改完重启；生产部署中凭据不随源码或小程序发布。
 3. **OpenIDEA/IDEA** 直接运行 `src/main/java/com/snapbox/SnapBoxApplication.java`。工作目录用 SnapBox 根目录或 `snapbox-server/`，应用会各自尝试 `./snapbox-server/.env` 和 `./.env`，二者都有时 `./.env` 优先。
-4. 启动后检查 `GET /healthz`（默认 `http://127.0.0.1:8080/healthz`）。返回 `{"status":"UP"}` 表示可读取当前 9 张核心业务表及 V2 识别字段；不代表微信换码或通知已通过真机验证。若要局域网真机调试，只在本机 `.env` 改为 WLAN IPv4 并重启，用该 IP 替代 `127.0.0.1`。如果 OpenIDEA 启动配置另外设置了 `SNAPBOX_SERVER_ADDRESS`，环境变量会覆盖 `.env`。
+4. 启动后检查 `GET /healthz`（默认 `http://127.0.0.1:8080/healthz`）。返回 `{"status":"UP"}` 表示可读取当前 10 张业务表及当前迁移字段（V2 至 V4）；不代表微信换码或通知已通过真机验证。若要局域网真机调试，只在本机 `.env` 改为 WLAN IPv4 并重启，用该 IP 替代 `127.0.0.1`。如果 OpenIDEA 启动配置另外设置了 `SNAPBOX_SERVER_ADDRESS`，环境变量会覆盖 `.env`。
 
 也可在 `snapbox-server/` 运行：
 
@@ -31,6 +32,18 @@ mvn spring-boot:run
 mvn verify
 java -jar target/snapbox-server-1.0.0.jar
 ```
+
+## Windows x64 内置识别 JAR
+
+在构建机准备好 `recognition-runtime/` 的引擎、DLL、语言包及模型后，从仓库根目录运行：
+
+```powershell
+& .\snapbox-server\tools\package-recognition.ps1
+```
+
+成品是 `snapbox-server/target/bundled/snapbox-server-1.0.0-windows-x64.jar`。把它复制到目标机器，在目标工作目录放置自己的 `.env`，然后运行 `java -jar .\snapbox-server-1.0.0-windows-x64.jar`。目标仍需 Java 21 x64、MySQL 8 和私有媒体目录；识别不用再安装引擎或下载安装模型。若曾手填 `SNAPBOX_*_EXECUTABLE` 或 `SNAPBOX_WHISPER_MODEL`，使用内置默认时删去旧路径。
+
+首次启动校验并自动解包，后续重启复用。普通 `mvn verify` 的 JAR 保持不带引擎；Linux 等平台需用普通 JAR 配对应引擎，不能执行 Windows 包里的 `.exe`。磁盘及迁移检查见[运行目录说明](recognition-runtime/README.md#构建和运行内置-jar)。
 
 ## 后端分层
 
@@ -53,6 +66,10 @@ database/snapbox-v1.sql               # 首版空库结构
 ```
 
 服务端根据会话决定记录归属，不信任客户端指定的账号。图片和语音先暂存再随记录事务绑定；数据库保存媒体相对路径，并在附件行里保存 OCR/转写状态及派生文本。`/api/v1` 接口的 `X-Request-Id` 可用于定位后台日志，但不要发送真实换码凭证、令牌、OpenID 或原始上游响应。
+
+## 收纳备份与恢复
+
+`GET /api/v1/backup` 下载账号的 ZIP，`POST /api/v1/backup/restore` 接收 `multipart/form-data` 的 `file`。服务端限制 ZIP 文件及累计解包数据各 768 MiB，不以条数限制；恢复仍检查目标账号的标签与媒体配额。部署时保证临时磁盘空间、反向代理请求体大小和较长处理超时。ZIP 是收纳级备份，不替代 MySQL 与媒体目录的灾备。完整范围见[备份与恢复](../docs/14-备份与恢复.md)。
 
 ## 常见排查
 

@@ -10,6 +10,9 @@ import org.apache.ibatis.annotations.*;
 public interface ReminderDeliveryMapper {
     String SAME_SCHEDULE = "record_id=#{job.recordId} AND user_id=#{job.userId} AND schedule_version=#{job.scheduleVersion}";
 
+    @Select("SELECT EXISTS(SELECT 1 FROM sb_reminder_delivery WHERE " + SAME_SCHEDULE + " AND status='SENDING')")
+    boolean stillSending(@Param("job") ReminderDelivery job);
+
     @Insert("""
         INSERT INTO sb_reminder_delivery (record_id,user_id,schedule_version,remind_at,template_id,target_state)
         VALUES (#{job.recordId},#{job.userId},#{job.scheduleVersion},#{job.remindAt},#{job.templateId},#{job.targetState})

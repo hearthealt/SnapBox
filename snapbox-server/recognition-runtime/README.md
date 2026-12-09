@@ -1,6 +1,6 @@
 # SnapBox 附件识别运行文件
 
-后端的引擎和模型集中放在这里。本目录暂用于本地联调和准备 JAR 内置资源，**目前不会打包进 JAR**。引擎、模型及下载缓存已排除在 Git 外，小程序也不会携带这些文件。
+后端引擎、语言包和模型集中放在这里。开发时可直接从本目录使用；交付时可构建 **Windows x64 内置识别 JAR**，不用在目标机器再复制本目录。引擎、模型及下载缓存不进 Git，不进小程序；普通 JAR 也不包含它们。
 
 ```text
 recognition-runtime/
@@ -37,6 +37,18 @@ recognition-runtime/
 
 **换另一台 Windows x64 电脑**时，复制 `windows-x64/`、`models/` 和 `paths.properties` 到新项目的同一位置即可；`.downloads/` 只用于重装，可不复制。单独 Git 克隆不会带上程序或模型，需要另行复制或准备。不要只复制 `.exe`，同级 DLL 和 `tessdata/` 要一起保留。其他平台需准备本机版本的程序。
 
-## 准备内置到 JAR 时
+## 构建和运行内置 JAR
 
-确认服务器系统和 CPU 架构后，再准备对应的可执行文件和运行库；Windows 的 `.exe` 不是 Linux 服务器的运行文件，模型可以共用。后端运行时需要先从 JAR 释放匹配平台的资源到本机目录，再调用引擎。目前没有修改 Maven 打包，运行文件仍放在 JAR 外。直接从发布目录运行时可将 `recognition-runtime/` 放在该目录并从该目录启动。
+1. **构建机**按上文准备完整文件，使用 Java 21 和 Maven，从仓库根目录执行：
+
+   ```powershell
+   & .\snapbox-server\tools\package-recognition.ps1
+   ```
+
+   脚本只打包准备好的 Tesseract、`chi_sim`/`eng`、FFmpeg、whisper-cli、同目录 DLL、`ggml-base.bin` 及通知文件，不读 `.env`，也不下载引擎。Maven 依赖若未缓存，仍需要可用的 Maven 仓库。成品为 `snapbox-server/target/bundled/snapbox-server-1.0.0-windows-x64.jar`；普通构建仍输出不含识别文件的 `target/snapbox-server-1.0.0.jar`。
+2. **目标 Windows x64** 只需复制该 JAR（不带 `recognition-runtime/`），安装 Java 21 x64，按[后端说明](../README.md)单独配置 MySQL 和 `.env`，并指向实际要用的私有媒体目录。跨机搬迁既有数据仍需迁移 MySQL 和用户媒体。操作系统和 CPU 须能运行所选的 Windows x64 本机发行包。不要把 `.env` 或媒体目录和公开发布包一起发出。
+3. 在目标运行目录执行 `java -jar .\snapbox-server-1.0.0-windows-x64.jar`。第一次启动会校验 SHA-256、解包到当前工作目录的 `.snapbox-recognition/windows-x64-<SHA256>/`；同版本重启复用缓存。当前成品约 317 MiB，展开另加约 527 MiB；建议至少留 1 GiB 给 JAR 与对应缓存，媒体、临时文件和并行保留的旧版另计。
+4. 可用 `SNAPBOX_RECOGNITION_CACHE_DIR` 指定服务账号专用的可写本地目录，避免网页静态目录或多用户共写。外部引擎显式路径仍优先；想走内置默认，请移除旧覆盖行并从没有外部 `recognition-runtime/paths.properties` 的目标目录启动。缓存受损时先停用共享该目录的进程，再删除日志对应的 `windows-x64-<SHA256>` 子目录，下一次启动会重新解包。换版本以后可按同样方式清理不再使用的旧缓存。
+5. 单包验收：在干净目录启动 → 日志出现「内置识别引擎已就绪」且 `/healthz` 为 `UP` → 上传含已知文字的合成图片、合成普通话 MP3，并请求两种附件识别 → 均应返回 `READY` 且命中预期文字 → 停止后重启，确认对应版本的 `.ready` 未重建。`UP` 只说明后端连接和表结构正常，不替代实际识别请求。
+
+Windows 资源不能在 Linux 上运行。Linux 等平台用普通 JAR 配置该平台的引擎和同一个多语言模型。对外发布前按实际版本核对 [第三方通知](THIRD-PARTY-NOTICES.md)及各二进制的许可证和相应源码交付要求。

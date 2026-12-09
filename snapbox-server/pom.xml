@@ -55,4 +55,38 @@
             </plugin>
         </plugins>
     </build>
+    <profiles>
+        <profile>
+            <id>bundle-recognition</id>
+            <build>
+                <!-- 与普通 JAR 产物分目录，避免不 clean 时把上一次内置模型误带入。 -->
+                <directory>${project.basedir}/target/bundled</directory>
+                <finalName>${project.artifactId}-${project.version}-windows-x64</finalName>
+                <plugins>
+                    <plugin>
+                        <groupId>org.apache.maven.plugins</groupId>
+                        <artifactId>maven-resources-plugin</artifactId>
+                        <executions>
+                            <execution>
+                                <id>copy-recognition-bundle</id>
+                                <phase>process-resources</phase>
+                                <goals><goal>copy-resources</goal></goals>
+                                <configuration>
+                                    <outputDirectory>${project.build.outputDirectory}/snapbox-recognition</outputDirectory>
+                                    <overwrite>true</overwrite>
+                                    <resources>
+                                        <resource>
+                                            <directory>${project.build.directory}/staged-resources</directory>
+                                            <filtering>false</filtering>
+                                            <includes><include>windows-x64.zip*</include></includes>
+                                        </resource>
+                                    </resources>
+                                </configuration>
+                            </execution>
+                        </executions>
+                    </plugin>
+                </plugins>
+            </build>
+        </profile>
+    </profiles>
 </project>

@@ -1,7 +1,34 @@
 <view class="subscreen subgroup">
+  <view class="sheet manage-panel" wx:if="{{signedIn}}">
+    <picker range="{{zones}}" range-key="label" value="{{zoneIndex}}" disabled="{{working}}" bindchange="changeZone">
+      <view class="settings-picker" aria-label="时区，{{zoneLabel}}">
+        <text class="manage-label">时区</text><text class="zone-value">{{zoneLabel}}</text><sb-icon class="manage-chevron" name="chevron" size="26" />
+      </view>
+    </picker>
+  </view>
+  <view class="sheet manage-panel" wx:if="{{signedIn || offlineReady}}">
+    <button wx:if="{{signedIn}}" class="manage-row" size="mini" bindtap="downloadOffline" disabled="{{working}}" hover-class="pressed">
+      <text class="manage-label">{{offlineReady ? '更新离线副本' : '下载离线副本'}}</text><sb-icon class="manage-chevron" name="chevron" size="26" />
+    </button>
+    <text wx:if="{{offlineAction || offlineResult}}" class="offline-progress" role="status">{{offlineAction || offlineResult}}</text>
+    <button wx:if="{{offlineReady}}" class="manage-row" size="mini" bindtap="clearOffline" disabled="{{working}}" hover-class="pressed">
+      <text class="manage-label">清除离线副本</text><sb-icon class="manage-chevron" name="chevron" size="26" />
+    </button>
+  </view>
   <view class="sheet manage-panel">
-    <button class="manage-row" size="mini" bindtap="privacy" hover-class="pressed">
-      <text class="manage-label">数据与隐私</text><sb-icon class="manage-chevron" name="chevron" size="26" />
+    <button class="manage-row" size="mini" data-kind="terms" bindtap="openDocument" hover-class="pressed">
+      <text class="manage-label">用户协议</text><sb-icon class="manage-chevron" name="chevron" size="26" />
+    </button>
+    <button class="manage-row" size="mini" data-kind="privacy" bindtap="openDocument" hover-class="pressed">
+      <text class="manage-label">隐私政策</text><sb-icon class="manage-chevron" name="chevron" size="26" />
+    </button>
+    <button class="manage-row" size="mini" open-type="feedback" binderror="feedbackError" hover-class="pressed">
+      <text class="manage-label">意见反馈</text><sb-icon class="manage-chevron" name="chevron" size="26" />
+    </button>
+  </view>
+  <view class="sheet manage-panel" wx:if="{{signedIn}}">
+    <button class="manage-row danger" size="mini" bindtap="deleteAccount" disabled="{{working}}" hover-class="pressed">
+      <text class="manage-label">注销账号</text><sb-icon class="manage-chevron" name="chevron" size="26" />
     </button>
   </view>
 </view>

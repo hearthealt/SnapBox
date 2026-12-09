@@ -3,6 +3,7 @@ import { presentSummary } from '../../model/presentation';
 import type { Summary } from '../../model/presentation';
 import { detail } from '../../platform/routes';
 import { friendlyTime } from '../../model/record';
+import { repeatLabel } from '../../model/reminder';
 import { goLogin } from '../../platform/routes';
 import { PageView } from '../../state/page-view';
 import { sessionView } from '../../state/session';
@@ -18,11 +19,18 @@ Page({
     const {profile,revision}=sessionView();if(!profile)return;
     const live=view.latest(this);this.setData({loading:true,error:''});
     try {
-      const due:Summary[]=[],upcoming:Summary[]=[];
-      for(const record of await listReminders(revision)) if(record.remindAt){
-        (Date.parse(record.remindAt)<=Date.now()?due:upcoming).push({...presentSummary(record),meta:friendlyTime(record.remindAt)});
+      const due:{at:number;row:Summary}[]=[],upcoming:Summary[]=[];
+      const reminders=await listReminders(revision), now=Date.now();
+      for(const record of reminders) if(record.remindAt){
+        const repeat=repeatLabel(record.reminderRepeat), at=Date.parse(record.remindAt);
+        const row=(time:string)=>({...presentSummary(record,profile.zoneId),
+          meta:[friendlyTime(time,undefined,profile.zoneId),repeat].filter(Boolean).join(' · ')});
+        if(at<=now) due.push({at,row:row(record.remindAt)});
+        else upcoming.push(row(record.remindAt));
+        const last=record.lastRemindedAt?Date.parse(record.lastRemindedAt):NaN;
+        if(repeat&&record.lastRemindedAt&&last<=now&&last>now-86_400_000&&last!==at) due.push({at:last,row:row(record.lastRemindedAt)});
       }
-      if(live())this.setData({due,upcoming});
+      if(live())this.setData({due:due.sort((a,b)=>b.at-a.at).map(({row})=>row),upcoming});
     } catch(error){if(live())this.setData({error:error instanceof Error?error.message:'加载失败'});}
     finally{if(live())this.setData({loading:false});}
   },

@@ -1,0 +1,12 @@
+<view class="subscreen subgroup">
+  <view wx:if="{{signedIn}}" class="sheet manage-panel">
+    <button size="mini" class="manage-row" bindtap="exportZip" disabled="{{!!working}}" hover-class="pressed">
+      <sb-icon name="document" size="32" /><text class="manage-label">导出 ZIP 备份</text><sb-icon class="manage-chevron" name="chevron" size="26" />
+    </button>
+    <button size="mini" class="manage-row" bindtap="restoreZip" disabled="{{!!working}}" hover-class="pressed">
+      <sb-icon name="inbox" size="32" /><text class="manage-label">从微信聊天选择备份</text><sb-icon class="manage-chevron" name="chevron" size="26" />
+    </button>
+  </view>
+  <button wx:else size="mini" class="sb-button api-primary" bindtap="login" hover-class="pressed">去登录</button>
+  <text wx:if="{{working || result}}" class="api-message" role="status">{{working || result}}</text>
+</view>

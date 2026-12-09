@@ -19,3 +19,6 @@
 .gallery-cover .sb-button.open-photo { height: 326rpx; }
 .gallery-open-label { font-size: 24rpx; color: #53565d; }
 .gallery .media-voice { box-sizing: border-box; width: 100%; min-height: 44px; padding: 0 8rpx 6rpx; background: #f4f4f6; }
+
+.gallery .album-tile { flex-direction: column; overflow: hidden; }
+.sb-button.album-action { width: 100%; min-height: 44px; padding: 0 4rpx; color: #41444d; font-size: 24rpx; border-radius: 0; }

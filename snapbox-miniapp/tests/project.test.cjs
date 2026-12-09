@@ -47,7 +47,7 @@ test('工程入口、原生 Tab 与每个页面文件都可解析', () => {
 });
 
 test('自定义组件、模板引用和本地素材完整；不打包手动广告', () => {
-  const nativeTags = new Set(['block', 'view', 'text', 'image', 'button', 'input', 'textarea', 'form', 'picker', 'switch', 'scroll-view', 'page-container']);
+  const nativeTags = new Set(['block', 'view', 'text', 'image', 'button', 'input', 'textarea', 'form', 'picker', 'switch', 'scroll-view', 'page-container', 'navigator']);
   const units = files.filter((path) => path.endsWith('.wxml'));
   for (const file of units) {
     const prefix = relative(root, file).split(sep).join('/').replace(/\.wxml$/, '');
@@ -61,6 +61,9 @@ test('自定义组件、模板引用和本地素材完整；不打包手动广�
       assert.equal(readJson(fileAt(root, `${name}.json`)).component, true);
     }
     const markup = readFileSync(file, 'utf8');
+    for (const [, route] of markup.matchAll(/<navigator\b[^>]*\burl="\/([^"?]+)(?:\?[^" ]*)?"/g)) {
+      assert.ok(app.pages.includes(route), `导航目标未注册 ${route}`);
+    }
     for (const [, tag] of markup.matchAll(/<([a-z][a-z0-9-]*)(?=[\s/>])/g)) {
       assert.ok(nativeTags.has(tag) || Object.hasOwn(registrations, tag), `${prefix} 的 <${tag}> 未声明`);
     }
@@ -187,34 +190,61 @@ test('详情底部操作在窄屏可点，内容不会被遮挡，图片两列�
   }
 });
 
-test('收纳筛选和提醒用独立底部弹层；窄屏能完整显示类型与收藏', () => {
+test('收纳统一底部筛选，320px 小屏仍能显示搜索、筛选和类型选项', () => {
   const records = 'pages/records/index';
   const markup = readFileSync(fileAt(root, `${records}.wxml`), 'utf8');
-  const kinds = [...markup.matchAll(/data-kind="(type|status|tag)" bindtap="openFilter"/g)].map(match => match[1]);
-  assert.deepEqual(kinds, ['type', 'status', 'tag']);
+  assert.equal([...markup.matchAll(/bindtap="openFilter"/g)].length, 1);
+  assert.match(markup, /class="inbox-toolbar"[\s\S]*class="search-line"[\s\S]*bindtap="openFilter"/);
+  assert.match(markup, /<scroll-view wx:if="\{\{chips.length\}\}" class="applied-filters" scroll-x="\{\{true\}\}"/);
+  assert.match(markup, /bindtap="removeFilter"/);
+  assert.equal([...markup.matchAll(/<page-container\b/g)].length, 1);
   assert.match(markup, /<page-container[^>]+position="bottom"[^>]+bind:clickoverlay="closeFilter"/);
-  assert.match(markup, /class="tag-options" scroll-y="\{\{true\}\}"/);
-  assert.match(markup, /layout="\{\{current.contentType === 6 \? 'gallery' : 'catalog'\}\}"/);
-  const detail = readFileSync(fileAt(root, 'pages/records/detail.wxml'), 'utf8');
-  assert.match(detail, /<\/view>\s*<page-container[^>]+position="bottom"[\s\S]*<reminder-form[^>]+bind:submit="saveReminder"/);
-  assert.match(rule('styles/panel.wxss', '.panel-body')['padding-bottom'], /env\(safe-area-inset-bottom\)/);
-  const trigger = rule(`${records}.wxss`, '.sb-button.filter-trigger');
-  const star = rule(`${records}.wxss`, '.sb-button.favorite-filter');
-  const strip = rule(`${records}.wxss`, '.filter-strip');
-  const value = rule(`${records}.wxss`, '.filter-value');
-  assert.ok(parseFloat(trigger['min-height']) >= 44 && parseFloat(star['min-height']) >= 44);
-  for (const width of [320, 360, 375, 430]) {
-    const px = (v) => v.endsWith('rpx') ? Math.max(1, Math.floor(parseFloat(v) * width / 750)) : parseFloat(v);
-    const screen = width - 2 * px(rule('app.wxss', '.screen').padding.split(' ')[1]);
-    const cell = (screen - px(star.width) - 3 * px(strip.gap)) / kinds.length;
-    const text = cell - 2 * (px(trigger.padding.split(' ')[1]) + px(trigger.border.split(' ')[0])) - px(trigger.gap) - px('22rpx');
-    assert.ok(text >= 4 * px(value['font-size']), `${width}px 时类型的四字选项不应截断`);
+  assert.match(markup, /class="filter-scroll" scroll-y="\{\{true\}\}"/);
+  assert.match(markup, /class="filter-footer"[\s\S]*bindtap="resetDraft"[\s\S]*bindtap="applyFilters"/);
+  assert.match(markup, /wx:for="\{\{groups\}\}"[^>]+wx:key="day"[\s\S]*wx:for="\{\{group.items\}\}"[^>]+layout="catalog"/);
+  assert.match(markup, /wx:for="\{\{photos\}\}"[^>]+layout="gallery"/);
+  const css = (selector) => rule(`${records}.wxss`, selector);
+  const toolbar = css('.inbox-toolbar'), search = css('.search-line'), trigger = css('.sb-button.filter-trigger');
+  const count = css('.filter-count'), options = css('.type-choices'), choice = css('.sb-button.filter-option');
+  const input = css('.search-input');
+  const clearWidth = css('.sb-button.clear-search').width;
+  const submitWidth = css('.sb-button.submit-search').width;
+  const footer = css('.filter-footer'), favorite = css('.sb-button.draft-favorite'), apply = css('.sb-button.apply-filters');
+  const reset = css('.sb-button.reset-draft');
+  const panel = rule('styles/panel.wxss', '.panel-body');
+  assert.match(panel['padding-bottom'], /env\(safe-area-inset-bottom\)/);
+  assert.equal(toolbar.display, 'flex');
+  assert.match(options['grid-template-columns'], /repeat\(3,/);
+  for (const button of [trigger, choice, favorite, apply, reset, css('.sb-button.applied-chip')]) {
+    assert.ok(parseFloat(button['min-height']) >= 44);
   }
+  for (const width of [320, 360, 375, 430]) {
+    const px = (v) => v.endsWith('rpx') ? Math.max(1, Math.ceil(parseFloat(v) * width / 750)) : parseFloat(v);
+    const inner = width - 2 * px(rule('app.wxss', '.screen').padding.split(' ')[1]);
+    const triggerWidth = Math.max(px(trigger['min-width']), 2 * px(trigger.padding.split(' ')[1]) + 2 * px(trigger.border.split(' ')[0])
+      + px('30rpx') + 2 * px(trigger.gap) + 2 * px(trigger['font-size']) + px(count['min-width']));
+    const inputWidth = inner - px(toolbar.gap) - triggerWidth - px(clearWidth) - px(submitWidth) - px('32rpx')
+      - px(search.padding.split(' ')[1]) - px(search.padding.split(' ')[3]) - 2 * px(search.border.split(' ')[0]) - 3 * px(search.gap);
+    assert.ok(inputWidth >= 4 * px(input['font-size']), `${width}px 时保留完整搜索输入区域`);
+    const panelWidth = width - 2 * px(panel.padding.split(' ')[1]);
+    const optionWidth = (panelWidth - 2 * px(options.gap)) / 3;
+    const labelWidth = optionWidth - 2 * (px(choice.padding.split(' ')[1]) + px(choice.border.split(' ')[0])) - px('29rpx') - px(choice.gap);
+    assert.ok(labelWidth >= 4 * px(choice['font-size']), `${width}px 时四字类型不截断`);
+    const favoriteWidth = px('29rpx') + px(favorite.gap) + 4 * px(favorite['font-size'])
+      + 2 * (px(favorite.padding.split(' ')[1]) + px(favorite.border.split(' ')[0]));
+    const applyWidth = panelWidth - 2 * px(footer.gap) - favoriteWidth - px(reset['min-width']) - 2 * px(apply.padding.split(' ')[1]);
+    assert.ok(applyWidth >= 4 * px(apply['font-size']), `${width}px 时底部三个操作不截断`);
+  }
+  const gap = parseFloat(css('.inbox-grid').gap);
+  assert.equal(css('.inbox-grid .inbox-photo').width, `calc(50% - ${gap / 2}px)`);
+  const create = css('.sb-button.create');
+  assert.ok(parseFloat(css('.inbox-listing')['padding-bottom']) > parseFloat(create.height) + parseFloat(create.bottom));
 });
 
 test('详情提醒区整行可编辑，窄屏可同时放下时间和最长的微信状态', () => {
   const path = 'pages/records/detail';
   const markup = readFileSync(fileAt(root, `${path}.wxml`), 'utf8');
+  assert.match(markup, /<\/view>\s*<page-container[^>]+position="bottom"[\s\S]*<reminder-form[^>]+bind:submit="saveReminder"/);
   assert.match(markup, /class="sb-button reminder-row[^>]+bindtap="openReminder"[^>]+aria-label=/);
   assert.match(markup, /class="reminder-source">站内提醒/);
   assert.match(markup, /class="reminder-delivery delivery-\{\{record.wechatReminderStatus\}\}"/);

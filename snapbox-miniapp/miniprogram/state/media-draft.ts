@@ -4,6 +4,7 @@ import type { ServerAttachment } from '../api/records';
 import { downloadForSession, requestForSession, sessionView, uploadForSession } from './session';
 import { newWriteKey } from '../platform/write-key';
 import { notify } from '../platform/actions';
+import { cachedMedia, rememberMedia } from './offline-cache';
 
 export interface DraftFile {
   id: string; kind: 'image'|'voice'; local: string; durationMs: number;
@@ -55,24 +56,27 @@ export function resetMediaDraft(page:object):void { drafts.delete(page); }
 
 let active=0;
 const waiting:(()=>void)[]=[];
-export function readMedia(revision:number,path:string):Promise<string> {
+export function readMedia(revision:number,path:string,localOnly=false):Promise<string> {
+  const local=revision===sessionView().revision?cachedMedia(path):undefined;
+  if (local) return Promise.resolve(local);
+  if (localOnly) return Promise.reject(new Error('未下载此附件，请联网查看'));
   return new Promise((resolve,reject)=>{
     const run=()=>{
       active++;
-      void downloadForSession(revision,path).then(resolve,reject).finally(()=>{ active--;waiting.shift()?.(); });
+      void downloadForSession(revision,path).then(temp=>{ rememberMedia(revision,path,temp); return temp; }).then(resolve,reject).finally(()=>{ active--;waiting.shift()?.(); });
     };
     if(active<3) run(); else waiting.push(run);
   });
 }
-export function loadFilePreviews(revision:number,files:DraftFile[],update:(id:string,local:string)=>void):void {
+export function loadFilePreviews(revision:number,files:DraftFile[],update:(id:string,local:string)=>void,localOnly=false):void {
   for(const file of files) {
     const path=file.kind==='voice'?file.remote:file.thumbnail;
-    if(path&&!file.local) void readMedia(revision,path).then(local=>update(file.id,local)).catch(()=>{});
+    if(path&&!file.local) void readMedia(revision,path,localOnly).then(local=>update(file.id,local)).catch(()=>{});
   }
 }
-export async function openImage(file:DraftFile,stillVisible:()=>boolean):Promise<void> {
+export async function openImage(file:DraftFile,stillVisible:()=>boolean,localOnly=false):Promise<void> {
   const {revision}=sessionView();
-  const path=file.remote?await readMedia(revision,file.remote):file.local;
+  const path=file.remote?await readMedia(revision,file.remote,localOnly).catch(error=>{ if(localOnly&&file.local)return file.local; throw error; }):file.local;
   if(path&&stillVisible()&&revision===sessionView().revision) {
     wx.previewImage({urls:[path],current:path,fail:()=>notify('图片无法预览')});
   }

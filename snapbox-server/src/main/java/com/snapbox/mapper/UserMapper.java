@@ -30,13 +30,18 @@ public interface UserMapper {
 
     @Update("""
         UPDATE sb_user SET nickname = COALESCE(#{nickname,jdbcType=VARCHAR}, nickname),
-            avatar_path = COALESCE(#{path,jdbcType=VARCHAR},avatar_path), updated_at = #{now}
+            avatar_path = COALESCE(#{path,jdbcType=VARCHAR},avatar_path),
+            zone_id = COALESCE(#{zoneId,jdbcType=VARCHAR},zone_id), updated_at = #{now}
         WHERE id = #{id} AND status = 'ACTIVE'
         """)
     void updateProfile(@Param("id") long id, @Param("nickname") String nickname,
-                       @Param("path") String path, @Param("now") LocalDateTime now);
+                       @Param("path") String path, @Param("zoneId") String zoneId, @Param("now") LocalDateTime now);
 
     // 只在写事务中调用，锁住有效账号，使同一账号的写入与重试串行。
     @Select("SELECT id, nickname, zone_id, app_id FROM sb_user WHERE id = #{id} AND status = 'ACTIVE' FOR UPDATE")
     UserAccount lockActive(@Param("id") long id);
+
+    // 清理回收站允许处理已锁定的账号，但仍须先锁账号、再锁记录。
+    @Select("SELECT id FROM sb_user WHERE id=#{id} FOR UPDATE")
+    Long lockId(@Param("id") long id);
 }

@@ -51,7 +51,7 @@ interface WxInnerAudioContext {
   onEnded(callback: () => void): void;
   onError(callback: (error: WxFailure) => void): void;
 }
-interface WxRecordSettings { authSetting: { 'scope.record'?: boolean } }
+interface WxRecordSettings { authSetting: { 'scope.record'?: boolean; 'scope.writePhotosAlbum'?: boolean } }
 interface WxWindow { statusBarHeight?: number; windowWidth: number; platform?: string }
 type WxEnvVersion = 'develop' | 'trial' | 'release';
 interface WxRequestOptions {
@@ -109,8 +109,10 @@ declare const wx: {
     success: (result: { tempFiles: WxTempImage[] }) => void; fail: (error: WxFailure) => void }): void;
   chooseImage(options: { count: number; sourceType: ['album', 'camera'];
     success: (result: { tempFiles: { path: string; size: number }[] }) => void; fail: (error: WxFailure) => void }): void;
+  saveImageToPhotosAlbum?(options: { filePath: string; success: () => void; fail: (error: WxFailure) => void }): void;
   previewImage(options: { urls: string[]; current?: string; fail?: (error: WxFailure) => void }): void;
-  shareFileMessage?(options: { filePath: string; fileName?: string; fail?: (error: WxFailure) => void; complete?: () => void }): void;
+  chooseMessageFile?(options: { count: number; type: 'file'; extension: string[]; success(result: { tempFiles: { path: string; name: string; size: number }[] }): void; fail(error: WxFailure): void }): void;
+  shareFileMessage?(options: { filePath: string; fileName?: string; success?: () => void; fail?: (error: WxFailure) => void; complete?: () => void }): void;
   getSetting(options: { success: (result: WxRecordSettings) => void; fail: (error: WxFailure) => void }): void;
   authorize(options: { scope: 'scope.record'; success: () => void; fail: (error: WxFailure) => void }): void;
   openSetting(options: { success: (result: WxRecordSettings) => void; fail: (error: WxFailure) => void }): void;

@@ -75,14 +75,24 @@ public class AttachmentServiceImpl implements AttachmentService {
             if (reservation==null) throw ApiProblem.unavailable();
             var row=reservation.row;
             if (reservation.write) {
-                try {
-                    storage.write(row.storedPath(),image.full());
-                    if (row.thumbPath()!=null) storage.write(row.thumbPath(),image.thumb());
-                } catch (IOException e) {
-                    rows.transition(owner,row.id(),"UPLOADING","FAILED");
-                    throw ApiProblem.unavailable();
-                }
-                if (rows.transition(owner,row.id(),"UPLOADING","STAGED")!=1) throw unavailableAttachment();
+                // 文件已解码到内存。只在本地落盘期间持锁，注销不能在清理附件行后留下晚写入的文件。
+                boolean stored = Boolean.TRUE.equals(tx.execute(status -> {
+                    lock(owner);
+                    var current=rows.owned(owner,row.id());
+                    if (current==null || !"UPLOADING".equals(current.status()) || !current.expiresAt().isAfter(now())) {
+                        throw unavailableAttachment();
+                    }
+                    try {
+                        storage.write(row.storedPath(),image.full());
+                        if (row.thumbPath()!=null) storage.write(row.thumbPath(),image.thumb());
+                    } catch (IOException e) {
+                        rows.transition(owner,row.id(),"UPLOADING","FAILED");
+                        return false;
+                    }
+                    if (rows.transition(owner,row.id(),"UPLOADING","STAGED")!=1) throw unavailableAttachment();
+                    return true;
+                }));
+                if (!stored) throw ApiProblem.unavailable();
             }
             return new AttachmentDtos.Staged(Long.toString(row.id()), "BOUND".equals(row.status())?"BOUND":"STAGED",
                 row.expiresAt()==null?null:row.expiresAt().toInstant(ZoneOffset.UTC));

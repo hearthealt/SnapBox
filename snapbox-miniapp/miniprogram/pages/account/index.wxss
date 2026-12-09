@@ -13,3 +13,6 @@
 .account-note, .account-error { display: block; padding: 10rpx 4rpx 0; font-size: 24rpx; color: #68686e; }
 .account-error { color: #963b36; }
 .sb-button.account-submit { width: 100%; margin-top: 18rpx; }
+
+.account-documents { display: flex; align-items: center; justify-content: center; gap: 24rpx; color: #5c6170; font-size: 24rpx; }
+.account-documents navigator { display: flex; align-items: center; min-height: 44px; padding: 0 8rpx; }

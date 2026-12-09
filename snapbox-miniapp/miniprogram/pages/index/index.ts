@@ -54,7 +54,7 @@ Page({
     this.setData({ loadFailed: false });
     try {
       const result = await listRecords(account.revision, 5);
-      if (isLatest()) this.setData({ recent: result.items.map(presentSummary) });
+      if (isLatest()) this.setData({ recent: result.items.map(row => presentSummary(row, sessionView().profile?.zoneId)) });
     } catch { if (isLatest()) this.setData({ loadFailed: true }); }
   },
   onText(event: MiniInput) {
@@ -85,7 +85,7 @@ Page({
         () => mediaDraft(this).prepare(account.revision,files,(id,state)=>{
           if(current()) this.setData({files:this.data.files.map(f=>f.id===id?{...f,state}:f)});
         }), current);
-      if (!sameTextSave(this, attempt)) return;
+      if (result==='cancelled' || !sameTextSave(this, attempt)) return;
       resetMediaDraft(this);
       this.setData(emptyDraft);
       if (view.visible(this)) {

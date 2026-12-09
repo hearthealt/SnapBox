@@ -7,7 +7,7 @@ export interface Profile {
   readonly zoneId: string;
   readonly avatarPath?: string;
 }
-export interface ProfileChange { nickname?: string; avatarFile?: string }
+export interface ProfileChange { nickname?: string; avatarFile?: string; zoneId?: string }
 const PROFILE = '/api/v1/user/profile';
 interface LoginReply { token: string; expiresAt: number; user: Profile }
 
@@ -29,7 +29,7 @@ function loginReply(value: unknown): LoginReply {
   return { token, expiresAt: Date.parse(expiresAt), user: readProfile(user) };
 }
 
-function wechatCode(): Promise<string> {
+export function wechatCode(): Promise<string> {
   return new Promise((resolve, reject) => {
     const fail = () => reject(new Error('微信未能登录，请重试'));
     try {
@@ -55,13 +55,20 @@ export function updateAccount(origin: string, token: string, change: ProfileChan
   if (change.avatarFile) {
     const fields: Record<string, string> = {};
     if (change.nickname !== undefined) fields.nickname = change.nickname;
+    if (change.zoneId !== undefined) fields.zoneId = change.zoneId;
     return uploadAvatar(origin, PROFILE, token, change.avatarFile, fields, readProfile);
   }
-  return request(origin, PROFILE, { method: 'POST', body: { nickname: change.nickname } }, readProfile, token);
+  return request(origin, PROFILE, { method: 'POST', body: { nickname: change.nickname, zoneId: change.zoneId } }, readProfile, token);
 }
 
 export function revokeAccount(origin: string, token: string): Promise<void> {
   return request(origin, '/api/v1/auth/logout', { method: 'POST' }, (value) => {
     if (objectOf(value).loggedOut !== true) throw protocolError();
+  }, token);
+}
+
+export function removeAccount(origin: string, token: string, code: string): Promise<void> {
+  return request(origin, '/api/v1/user/deletion', { method: 'POST', body: { code }, timeoutMs: 25_000 }, (value) => {
+    if (objectOf(value).deleted !== true) throw protocolError();
   }, token);
 }

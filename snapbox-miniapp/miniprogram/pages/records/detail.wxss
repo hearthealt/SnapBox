@@ -82,3 +82,5 @@ button.attachment-action.sb-button { min-height: 80rpx; padding: 0 12rpx; line-h
   background: transparent; color: #604626; }
 .attachment-result { display: block; margin-bottom: 14rpx; font-size: 27rpx; line-height: 1.52;
   color: #202024; white-space: pre-wrap; overflow-wrap: anywhere; }
+
+.offline-notice { display: block; margin: 0 0 8rpx; color: #626269; font-size: 12px; }

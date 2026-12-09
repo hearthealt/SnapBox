@@ -1,4 +1,4 @@
-import { loginFromWechat, readAccount, revokeAccount, updateAccount } from '../api/auth';
+import { loginFromWechat, readAccount, removeAccount, revokeAccount, updateAccount, wechatCode } from '../api/auth';
 import type { Profile, ProfileChange } from '../api/auth';
 import { ApiError, downloadFile, protocolError, request, uploadFile } from '../api/http';
 import type { RequestOptions } from '../api/http';
@@ -155,6 +155,10 @@ export function uploadForSession<T>(revision: number, filePath: string, fields: 
   return withSession(revision, (current) => uploadFile(current.origin,'/api/v1/attachments/upload',current.token,filePath,'file',fields,decode));
 }
 
+export function restoreBackupForSession<T>(revision: number, filePath: string, decode: (data: unknown) => T): Promise<T> {
+  return withSession(revision, current => uploadFile(current.origin,'/api/v1/backup/restore',current.token,filePath,'file',{},decode));
+}
+
 export function downloadForSession(revision: number,path: string): Promise<string> {
   return withSession(revision,(current)=>downloadFile(current.origin,path,current.token));
 }
@@ -168,6 +172,22 @@ export async function saveOwnProfile(expectedRevision: number, change: ProfileCh
   current.profile = profile;
   publish();
   return profile;
+}
+
+/** 只有后端确认注销后，才按注销流程清除本机凭证。 */
+export async function deleteOwnAccount(expectedRevision: number): Promise<void> {
+  const current = active();
+  if (!current || revision !== expectedRevision) throw new ApiError('session', '请先登录');
+  // 微信身份核验不走登录流程；若期间切换账号，不再发出注销请求。
+  const proof = await wechatCode();
+  if (active() !== current) throw new ApiError('session', '登录状态已变化');
+  try { await removeAccount(current.origin, current.token, proof); }
+  catch (error) {
+    if (session === current && error instanceof ApiError && error.status === 401) forgetSession();
+    throw error;
+  }
+  // 并行请求可能先收到 401。仍把确认结果交给页面清理旧账号队列，不影响后来登录的账号。
+  if (session === current) forgetSession();
 }
 
 async function withSession<T>(expectedRevision: number, action: (current: Session) => Promise<T>): Promise<T> {

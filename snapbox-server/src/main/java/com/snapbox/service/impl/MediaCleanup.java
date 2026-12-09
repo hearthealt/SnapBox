@@ -2,6 +2,7 @@ package com.snapbox.service.impl;
 
 import com.snapbox.mapper.AttachmentMapper;
 import com.snapbox.mapper.RecordMapper;
+import com.snapbox.mapper.UserMapper;
 import com.snapbox.storage.LocalMediaStorage;
 import java.time.Clock;
 import java.time.LocalDateTime;
@@ -19,11 +20,12 @@ class MediaCleanup {
     private static final Logger log=LoggerFactory.getLogger(MediaCleanup.class);
     private final AttachmentMapper media;
     private final RecordMapper records;
+    private final UserMapper users;
     private final LocalMediaStorage storage;
     private final Clock clock;
     private final TransactionTemplate tx;
-    MediaCleanup(AttachmentMapper media,RecordMapper records,LocalMediaStorage storage,Clock clock,PlatformTransactionManager transactions) {
-        this.media=media; this.records=records; this.storage=storage; this.clock=clock; tx=new TransactionTemplate(transactions);
+    MediaCleanup(AttachmentMapper media,RecordMapper records,UserMapper users,LocalMediaStorage storage,Clock clock,PlatformTransactionManager transactions) {
+        this.media=media; this.records=records; this.users=users; this.storage=storage; this.clock=clock; tx=new TransactionTemplate(transactions);
     }
 
     @Scheduled(initialDelay=45_000,fixedDelay=60_000)
@@ -31,6 +33,7 @@ class MediaCleanup {
         var now=LocalDateTime.ofInstant(clock.instant(),ZoneOffset.UTC);
         for (var candidate : records.expired(now)) {
             tx.executeWithoutResult(status->{
+                if (users.lockId(candidate.userId())==null) return;
                 var current=records.lock(candidate.userId(),candidate.id());
                 if (current!=null && current.deletedAt()!=null && current.purgeAfter()!=null && !current.purgeAfter().isAfter(now)) {
                     media.retireRecord(candidate.userId(),candidate.id());
@@ -46,7 +49,7 @@ class MediaCleanup {
         }
         for (String path : media.queued(now)) {
             try { storage.delete(path); media.unqueue(path); }
-            catch (Exception e) { log.warn("替换的媒体清理将重试 errorType={}",e.getClass().getSimpleName()); }
+            catch (Exception e) { log.warn("已退休的媒体清理将重试 errorType={}",e.getClass().getSimpleName()); }
         }
         media.prune(now);
     }

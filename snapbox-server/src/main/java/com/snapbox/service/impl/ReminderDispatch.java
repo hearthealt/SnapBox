@@ -53,7 +53,7 @@ public class ReminderDispatch {
         var dispatch = wechat.prepare();
         for (var job : jobs) {
             var recipient = tx.execute(status -> claim(job));
-            if (recipient == null) continue;
+            if (recipient == null || !deliveries.stillSending(job)) continue;
             // SENDING 已提交。仅已发起的请求可能与用户取消/改期交错，不能保证撤回。
             var result = dispatch.send(recipient.openId(), job.templateId(), job.targetState(), job.recordId(),
                 job.remindAt(), recipient.zone());
@@ -86,7 +86,8 @@ public class ReminderDispatch {
             deliveries.finishPending(job, Status.FAILED, now);
             return null;
         }
-        ZoneId zone = ZoneId.of(row.zoneId());
+        // 时区变化仅改变消息中的时间显示，不改原预约的绝对时刻。
+        ZoneId zone = ZoneId.of(account.zoneId());
         return deliveries.start(job, now) == 1 ? new Recipient(openId, zone) : null;
     }
 

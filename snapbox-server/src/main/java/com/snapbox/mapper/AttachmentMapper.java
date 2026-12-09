@@ -24,6 +24,9 @@ public interface AttachmentMapper {
     @Select("SELECT " + COLUMNS + " FROM sb_attachment a WHERE a.user_id=#{user} AND a.id=#{id} FOR UPDATE")
     AttachmentRow owned(@Param("user") long user, @Param("id") long id);
 
+    @Select("SELECT " + COLUMNS + " FROM sb_attachment a WHERE a.user_id=#{user} AND a.id=#{id} AND a.status='STAGED' AND a.expires_at>#{now}")
+    AttachmentRow staged(@Param("user") long user,@Param("id") long id,@Param("now") LocalDateTime now);
+
     @Select("SELECT " + COLUMNS + " FROM sb_attachment a WHERE a.user_id=#{user} AND a.record_id=#{record} AND a.status='BOUND' ORDER BY a.sort_order,a.id")
     List<AttachmentRow> bound(@Param("user") long user, @Param("record") long record);
 

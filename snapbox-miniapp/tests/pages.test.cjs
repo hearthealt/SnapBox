@@ -3,11 +3,13 @@ const assert = require('node:assert/strict');
 const { existsSync, readFileSync } = require('node:fs');
 const { resolve } = require('node:path');
 const { load } = require('./load-miniapp.cjs');
-const { fixtureWx, fixtures, success, rejected, tick } = require('./wx-fixture.cjs');
+const { fixtureWx, fixtures, success, rejected, tick, SESSION_KEY } = require('./wx-fixture.cjs');
 
 const root = resolve(__dirname, '../miniprogram');
 const recording = { tempFilePath: 'wxfile://tmp_voice.mp3', duration: 4200 };
 const input = (value) => ({ detail: { value } });
+const dataset = (value) => ({ currentTarget: { dataset: value } });
+const inboxIds = (inbox) => [...inbox.data.groups.flatMap(group => group.items), ...inbox.data.photos].map(({ id }) => id);
 const createdAt = '2026-12-08T10:11:12Z';
 const common = { id: '9223372036854775801', title: '接口收纳', contentType: 0, status: 0, version: 1, createdAt };
 const summary = { ...common, favorite: false, excerpt: '接口收纳', attachmentCount: 0 };
@@ -67,7 +69,7 @@ test('游客选图只预览；无微信随机接口时，仍可上传、复用�
   assert.equal(home.data.files[0].local,picked);
   assert.equal(uploaded.length,0);assert.equal(ui.calls.length,0);
   const menus=mine.data.menuItems;
-  assert.deepEqual(menus.map(t=>t.label),['标签管理','提醒管理','回收站','数据导出','设置','关于 SnapBox']);
+  assert.deepEqual(menus.map(t=>t.label),['标签管理','提醒管理','回收站','备份与恢复','设置','关于 SnapBox']);
   for(const {icon} of menus)assert.ok(existsSync(resolve(root,'assets/icons',icon+'.png')));
   const tap=(id)=>mine.openMenu({currentTarget:{dataset:{id}}});
   tap('tags');assert.equal(ui.urls.at(-1),'/pages/account/index');
@@ -226,7 +228,7 @@ test('首页、收纳、详情、我的串起登录、文字保存与退出；�
   };
   inbox.onShow();
   assert.equal(inbox.data.authenticated, false);
-  assert.deepEqual(inbox.data.items, []);
+  assert.deepEqual(inboxIds(inbox), []);
   inbox.capture();
   assert.equal(ui.urls.at(-1), '/pages/index/index');
   inbox.onHide();
@@ -277,7 +279,7 @@ test('首页、收纳、详情、我的串起登录、文字保存与退出；�
   home.onHide();
   inbox.onShow();
   await tick();
-  assert.deepEqual(inbox.data.items.map(({ id }) => id), [common.id]);
+  assert.deepEqual(inboxIds(inbox), [common.id]);
   inbox.open({ detail: { id: common.id } });
   assert.equal(ui.urls.at(-1), `/pages/records/detail?id=${common.id}`);
   inbox.onHide();
@@ -298,7 +300,7 @@ test('首页、收纳、详情、我的串起登录、文字保存与退出；�
   assert.equal(mine.data.signedIn, false);
   assert.equal(auth.sessionView().profile, null);
   assert.equal(detail.data.record, null);
-  assert.deepEqual(inbox.data.items, []);
+  assert.deepEqual(inboxIds(inbox), []);
   assert.equal(ui.storage.size, 0);
   for (const page of [mine, home, inbox, detail]) page.onUnload();
 });
@@ -359,7 +361,6 @@ test('提醒快捷时间只改草稿，过期日期及处理中不会提交', as
   const events = [];
   const form = { ...component.methods, data: { ...component.data, busy: false, at: '' },
     setData(patch) { Object.assign(this.data, patch); }, triggerEvent(...event) { events.push(event); } };
-  const { dateAt, dateKey, timeKey } = await load('model/record.ts');
   component.lifetimes.attached.call(form);
   assert.equal(form.data.preset, 'morning');
   assert.equal(form.data.time, '09:00');
@@ -381,8 +382,10 @@ test('提醒快捷时间只改草稿，过期日期及处理中不会提交', as
   form.save();
   assert.equal(events[0][0], 'submit');
   const selected = new Date(events[0][1].at);
-  assert.equal(dateKey(selected), dateKey(dateAt(new Date(), 1)));
-  assert.equal(timeKey(selected), '09:00');
+  const nextMorning = new Date();
+  nextMorning.setDate(nextMorning.getDate() + 1);
+  nextMorning.setHours(9,0,0,0);
+  assert.equal(selected.getTime(), nextMorning.getTime());
 });
 
 test('提醒面板关闭不提交，保存后退场，移除前单独确认', async () => {
@@ -641,53 +644,136 @@ test('到点过久不持续轮询，详情可下拉获取最新状态', async (t
   detail.onUnload();
 });
 
-test('收纳完整展示类型与标签；组合筛选用服务端参数，标签更新按 ID 关联', async () => {
+test('收纳组合筛选先改草稿，再一次提交；删除标签只移除对应条件', async () => {
   const ui = fixtureWx();
   const auth = await load('state/session.ts');
   await auth.signIn();
   const inbox = await mount('pages/records/index');
   const lateTag = { id: '9900', name: '项目文档归档标签九月' };
   let tags = [...Array.from({ length: 9 }, (_, i) => ({ id: String(9000 + i), name: `标签${i + 1}` })), lateTag];
-  ui.handle = (request, base) => request.path === '/api/v1/tags' ? success(tags) : base();
-  inbox.onShow();
-  await tick();
-  const dataset = (value) => ({ currentTarget: { dataset: value } });
-  const choose = (kind, id) => { inbox.openFilter(dataset({ kind })); inbox.chooseFilter(dataset({ id })); };
-  const lastFilter = () => Object.fromEntries(ui.calls.filter(({ path }) => path === '/api/v1/records').at(-1).url.searchParams);
+  ui.handle = (request, base) => {
+    if (request.path === '/api/v1/tags') return success(tags);
+    if (request.path === '/api/v1/records') {
+      const photo = request.url.searchParams.get('contentType') === '6';
+      return success({ items: [{ ...summary, contentType: photo ? 6 : 0 }], nextCursor: null });
+    }
+    return base();
+  };
+  const choose = (kind, id) => { inbox.switchFilter(dataset({ kind })); inbox.chooseFilter(dataset({ id })); };
+  const reads = () => ui.calls.filter(({ path }) => path === '/api/v1/records');
+  const lastFilter = () => Object.fromEntries(reads().at(-1).url.searchParams);
+  inbox.onShow(); await tick();
+  assert.deepEqual(lastFilter(), { limit: '20' });
+  assert.deepEqual(inbox.data.chips, []);
   assert.equal(inbox.data.typeOptions.length, 9);
-  choose('type', '7');
-  assert.equal(lastFilter().contentType, '7');
-  inbox.openFilter(dataset({ kind: 'tag' }));
+
+  inbox.openFilter(); choose('type', '7'); choose('status', '2');
+  inbox.toggleDraftFavorite();
+  assert.equal(inbox.data.draft.type, '7');
+  assert.equal(inbox.data.applied.type, 'all');
+  assert.equal(inbox.data.draft.status, '2');
+  inbox.closeFilter();
+  inbox.openFilter();
+  assert.deepEqual(inbox.data.draft, inbox.data.applied);
+  assert.equal(reads().length, 1, '改选项和取消都不查询');
+  inbox.closeFilter();
+
+  inbox.inputSearch(input(' 旅行 ')); await inbox.find();
+  inbox.inputSearch(input('尚未提交'));
+  const beforeApply = reads().length;
+  inbox.openFilter();
+  choose('type', '6'); choose('status', '0');
+  inbox.switchFilter(dataset({ kind: 'tag' }));
   assert.equal(inbox.data.tagChoices.length, 11, '长标签列表显示完整，不截断选项');
   inbox.searchTags(input('项目文档'));
   assert.deepEqual(inbox.data.tagChoices.map(({ id }) => id), ['all', lateTag.id]);
-  inbox.chooseFilter(dataset({ id: lateTag.id }));
-  choose('type', '6');
-  choose('status', '0');
-  inbox.toggleFavorite();
-  inbox.inputSearch(input(' 旅行 '));
-  inbox.find();
-  await tick();
+  choose('tag', lateTag.id);
+  inbox.toggleDraftFavorite();
+  assert.deepEqual(inbox.data.chips, []);
+  assert.equal(reads().length, beforeApply);
+  await inbox.applyFilters();
+  assert.equal(reads().length, beforeApply + 1);
   assert.equal(inbox.data.panelOpen, false);
   assert.deepEqual(lastFilter(), { limit: '20', keyword: '旅行', contentType: '6', status: '0', tagId: lateTag.id, favorite: 'true' });
+  assert.deepEqual(inbox.data.chips.map(chip => chip.id), ['type', 'status', 'tag', 'favorite']);
+  assert.deepEqual(inbox.data.photos.map(({ id }) => id), [summary.id]);
+  assert.deepEqual(inbox.data.groups, []);
+
+  inbox.openFilter(); inbox.resetDraft();
+  assert.equal(inbox.data.draft.type, 'all');
+  assert.equal(inbox.data.applied.type, '6');
+  inbox.closeFilter();
+  assert.equal(reads().length, beforeApply + 1, '重置草稿不清除当前筛选');
+
   inbox.onHide();
   tags = [{ ...lateTag, name: '已改名的项目' }, ...tags.slice(0, -1).reverse()];
-  inbox.onShow();
-  await tick();
-  assert.equal(inbox.data.tag.name, '已改名的项目');
+  inbox.onShow(); await tick();
+  assert.equal(inbox.data.chips.find(chip => chip.id === 'tag').label, '标签：已改名的项目');
   assert.equal(lastFilter().tagId, lateTag.id);
+  await inbox.removeFilter(dataset({ kind: 'favorite' }));
+  assert.equal(lastFilter().favorite, undefined);
+  assert.equal(lastFilter().tagId, lateTag.id);
+
+  inbox.openFilter(); inbox.switchFilter(dataset({ kind: 'tag' }));
   tags = tags.slice(1);
   await inbox.refreshTags();
-  await tick();
-  assert.equal(inbox.data.tag.name, '全部标签');
+  assert.equal(inbox.data.applied.tag, 'all');
+  assert.equal(inbox.data.draft.tag, 'all');
+  assert.ok(!inbox.data.chips.some(chip => chip.id === 'tag'));
   assert.equal(lastFilter().tagId, undefined);
   assert.equal(lastFilter().contentType, '6');
-  inbox.resetFilters();
-  await tick();
-  assert.equal(inbox.data.hasFilters, false);
+  assert.equal(lastFilter().status, '0');
+  inbox.closeFilter();
+  await inbox.resetFilters();
+  assert.deepEqual(inbox.data.chips, []);
+  assert.deepEqual(lastFilter(), { limit: '20', keyword: '旅行' });
+  assert.equal(inbox.data.searchText, '尚未提交');
+  assert.equal(inbox.data.photos.length, 0);
+  assert.deepEqual(inboxIds(inbox), [summary.id]);
+  await inbox.clearSearch();
   assert.deepEqual(lastFilter(), { limit: '20' });
-  inbox.onHide();
-  inbox.onUnload();
+  inbox.onUnload(); await auth.signOut();
+});
+
+test('收纳标签加载失败可重试，打开或切换面板不重查记录', async () => {
+  const ui = fixtureWx();
+  const auth = await load('state/session.ts');
+  await auth.signIn();
+  const inbox = await mount('pages/records/index');
+  let unavailable = true;
+  const tag = { id: '9900', name: '测试标签' };
+  ui.handle = (request, base) => request.path === '/api/v1/tags'
+    ? (unavailable ? rejected(503, 50300) : success([tag])) : base();
+  inbox.onShow(); await tick();
+  inbox.openFilter(); inbox.switchFilter(dataset({ kind: 'tag' })); await tick();
+  assert.equal(inbox.data.tagsError, true);
+  assert.equal(inbox.data.panelOpen, true);
+  unavailable = false;
+  await inbox.refreshTags();
+  assert.equal(inbox.data.tagsError, false);
+  assert.deepEqual(inbox.data.tagChoices.map(({ id }) => id), ['all', tag.id]);
+  assert.equal(ui.calls.filter(({ path }) => path === '/api/v1/records').length, 1);
+  inbox.onUnload(); await auth.signOut();
+});
+
+test('收纳按账号时区分组，两页中的同一天只出现一次', async () => {
+  const { emptyResults, extendResults } = await load('model/inbox.ts');
+  const now = new Date('2026-12-08T18:00:00Z'); // 上海已是 12 月 9 日。
+  const first = { ...summary, id: '105', createdAt: '2026-12-08T17:30:00Z' };
+  const second = { ...summary, id: '104', createdAt: '2026-12-08T16:15:00Z' };
+  const yesterday = { ...summary, id: '103', createdAt: '2026-12-08T15:59:00Z' };
+  const earlier = { ...summary, id: '102', createdAt: '2025-12-08T12:00:00Z' };
+  const page1 = extendResults(emptyResults, [first], 'Asia/Shanghai', false, now);
+  const page2 = extendResults(page1, [first, second, yesterday, earlier], 'Asia/Shanghai', false, now);
+  assert.deepEqual(page2.photos, []);
+  assert.deepEqual(page2.groups.map(({ day, label }) => [day, label]), [
+    ['2026-12-09', '今天'], ['2026-12-08', '昨天'], ['2025-12-08', '2025年12月8日'],
+  ]);
+  assert.deepEqual(page2.groups[0].items.map(({ id, time, meta }) => [id, time, meta]), [
+    ['105', '01:30', '文本'], ['104', '00:15', '文本'],
+  ]);
+  assert.equal(page1.groups[0].items.length, 1, '追加不修改上一页展示数据');
+  assert.equal(page2.groups[1].items[0].time, '23:59');
 });
 
 test('收纳列表原样带游标，追加去重，游标失效后从第一页开始', async () => {
@@ -708,45 +794,81 @@ test('收纳列表原样带游标，追加去重，游标失效后从第一页�
     firstPageCount++;
     return success({ items: [summary], nextCursor: cursor });
   };
-  inbox.onShow();
-  await tick();
+  inbox.onShow(); await tick();
   await inbox.onReachBottom();
-  assert.deepEqual(inbox.data.items.map(({ id }) => id), [summary.id, other.id]);
+  assert.equal(inbox.data.groups.length, 1);
+  assert.deepEqual(inboxIds(inbox), [summary.id, other.id]);
   await inbox.onReachBottom();
   assert.match(inbox.data.error, /刷新/);
+  assert.deepEqual(inboxIds(inbox), [summary.id, other.id]);
   await inbox.retry();
   assert.equal(firstPageCount, 2);
-  assert.deepEqual(inbox.data.items.map(({ id }) => id), [summary.id]);
+  assert.deepEqual(inboxIds(inbox), [summary.id]);
   await inbox.onPullDownRefresh();
   assert.equal(ui.pulls, 1);
-  inbox.onUnload();
-  await auth.signOut();
+  inbox.onUnload(); await auth.signOut();
 });
 
-test('已退出账号的慢列表回包不能让新账号看到旧记录', async () => {
+test('从列表切到图片筛选时，旧分页回包不会混入新结果', async () => {
   const ui = fixtureWx();
   const auth = await load('state/session.ts');
   await auth.signIn();
   const inbox = await mount('pages/records/index');
+  const photo = { ...summary, id: '889', contentType: 6 };
   let finish;
   ui.handle = (request, base) => {
     if (request.path !== '/api/v1/records') return base();
+    if (request.url.searchParams.has('cursor')) return new Promise(resolve => { finish = resolve; });
+    return request.url.searchParams.has('contentType') ? success({ items: [photo], nextCursor: null })
+      : success({ items: [summary], nextCursor: 'old-next' });
+  };
+  inbox.onShow(); await tick();
+  const paging = inbox.onReachBottom(); await tick();
+  assert.equal(typeof finish, 'function');
+  inbox.openFilter(); inbox.chooseFilter(dataset({ id: '6' }));
+  await inbox.applyFilters();
+  assert.equal(ui.calls.at(-1).url.searchParams.has('cursor'), false);
+  finish(success({ items: [{ ...summary, id: '887' }], nextCursor: 'late-cursor' }));
+  await paging;
+  assert.deepEqual(inbox.data.photos.map(({ id }) => id), [photo.id]);
+  assert.deepEqual(inbox.data.groups, []);
+  assert.equal(inbox.onReachBottom(), undefined);
+  inbox.onUnload(); await auth.signOut();
+});
+
+test('切换账号清除收纳筛选和搜索，晚到的旧回包不能写入', async () => {
+  const ui = fixtureWx();
+  const auth = await load('state/session.ts');
+  await auth.signIn();
+  const inbox = await mount('pages/records/index');
+  const releases = [];
+  ui.handle = (request, base) => {
+    if (request.path !== '/api/v1/records') return base();
     return request.authorization.includes('a'.repeat(43))
-      ? new Promise((resolve) => { finish = resolve; })
+      ? new Promise(resolve => releases.push(resolve))
       : success({ items: [], nextCursor: null });
   };
-  inbox.onShow();
+  inbox.onShow(); await tick();
+  inbox.inputSearch(input('当前账号的关键词')); const searching = inbox.find();
+  inbox.openFilter(); inbox.toggleDraftFavorite(); const filtering = inbox.applyFilters();
   await tick();
-  assert.ok(finish);
+  assert.equal(releases.length, 3);
+  assert.equal(inbox.data.applied.favorite, true);
+  inbox.openFilter(); inbox.chooseFilter(dataset({ id: '6' }));
   await auth.signOut();
   ui.actor = 'b';
   await auth.signIn();
-  finish(success({ items: [summary], nextCursor: null }));
-  await tick();
-  assert.deepEqual(inbox.data.items, []);
+  for (const release of releases) release(success({ items: [summary], nextCursor: null }));
+  await Promise.all([searching, filtering]); await tick();
+  assert.deepEqual(inboxIds(inbox), []);
   assert.equal(inbox.data.error, '');
-  inbox.onUnload();
-  await auth.signOut();
+  assert.deepEqual(inbox.data.chips, []);
+  assert.equal(inbox.data.keyword, '');
+  assert.equal(inbox.data.searchText, '');
+  assert.equal(inbox.data.panelOpen, false);
+  assert.equal(inbox.data.applied.favorite, false);
+  assert.equal(inbox.data.draft.type, 'all');
+  inbox.onUnload(); await auth.signOut();
 });
 
 test('新建页发送标题和备注，旧编辑地址不会变成新建请求', async () => {
@@ -877,4 +999,177 @@ test('详情主动触发 OCR 和转写，展示结果；隐藏后旧结果不落
     assert.deepEqual(sheet.data.textRows,[]);
     assert.equal(sheet.data.textOpen,'');
   } finally { sheet.onUnload();await auth.signOut(); }
+});
+
+
+test('切换账号时区可保存；日期筛选按整天提交并和收藏、游标组合', async () => {
+  const ui = fixtureWx(), auth = await load('state/session.ts');
+  await auth.signOut(); await auth.signIn();
+  const revision = auth.sessionView().revision;
+  const settings = await mount('pages/settings/index');
+  settings.onShow();
+  assert.equal(settings.data.zoneLabel,'中国标准时间');
+  ui.handle = (request, base) => request.path === '/api/v1/user/profile' && request.method === 'POST'
+    ? success({...fixtures.a,zoneId:request.body.zoneId}) : base();
+  const zoneIndex = settings.data.zones.findIndex(zone => zone.id === 'America/New_York');
+  await settings.changeZone(input(String(zoneIndex)));
+  assert.deepEqual(ui.calls.at(-1).body,{zoneId:'America/New_York'});
+  assert.equal(auth.sessionView().revision,revision);
+  assert.equal(settings.data.zoneLabel,'美国东部');
+  settings.openDocument({currentTarget:{dataset:{kind:'privacy'}}});
+  assert.equal(ui.urls.at(-1),'/pages/settings/document?kind=privacy');
+  settings.onUnload();
+
+  const inbox = await mount('pages/records/index');
+  ui.handle = (request,base) => request.path === '/api/v1/records'
+    ? success({items:[summary], nextCursor:request.url.searchParams.has('cursor') ? null : 'next-date-page'}) : base();
+  inbox.onShow(); await tick();
+  const date = () => { inbox.openFilter(); inbox.switchFilter(dataset({ kind: 'date' })); };
+  const selectDate = (field, value) => inbox.setDraftDate({ ...dataset({ field }), ...input(value) });
+  date(); inbox.toggleDraftFavorite();
+  inbox.setDatePreset(dataset({ preset: 'week' }));
+  assert.equal(inbox.data.draft.dateStart, inbox.data.weekStart);
+  assert.equal(inbox.data.draft.dateEnd, inbox.data.dateToday);
+  selectDate('dateStart', '2026-11-02'); selectDate('dateEnd', '2026-11-01');
+  const before = ui.calls.length;
+  await inbox.applyFilters();
+  assert.equal(ui.calls.length, before);
+  assert.equal(inbox.data.panelOpen, true);
+  selectDate('dateStart', '2026-11-01');
+  await inbox.applyFilters();
+  const query = ui.calls.at(-1).url.searchParams;
+  assert.equal(query.get('favorite'), 'true');
+  assert.equal(query.get('startAt'), '2026-11-01T04:00:00.000Z');
+  assert.equal(query.get('endAt'), '2026-11-02T05:00:00.000Z');
+  assert.equal(inbox.data.chips.find(chip => chip.id === 'date').label, '2026-11-01');
+  await inbox.onReachBottom();
+  assert.equal(ui.calls.at(-1).url.searchParams.get('cursor'), 'next-date-page');
+  assert.equal(ui.calls.at(-1).url.searchParams.get('endAt'), query.get('endAt'));
+  date(); inbox.clearDraftDate(dataset({ field: 'dateStart' }));
+  await inbox.applyFilters();
+  assert.equal(ui.calls.at(-1).url.searchParams.has('startAt'), false);
+  assert.equal(ui.calls.at(-1).url.searchParams.get('endAt'), query.get('endAt'));
+  assert.equal(ui.calls.at(-1).url.searchParams.has('cursor'), false);
+  assert.equal(inbox.data.chips.find(chip => chip.id === 'date').label, '截至 2026-11-01');
+  await inbox.removeFilter(dataset({ kind: 'date' }));
+  assert.equal(ui.calls.at(-1).url.searchParams.has('endAt'), false);
+  assert.equal(ui.calls.at(-1).url.searchParams.get('favorite'), 'true');
+  inbox.onUnload(); await auth.signOut();
+});
+
+test('注销先确认和重新验微信身份；失败保留内容，成功只清当前账号的队列', async () => {
+  const ui=fixtureWx(), auth=await load('state/session.ts'), outbox=await load('state/outbox.ts');
+  await auth.signOut(); ui.actor='b'; await auth.signIn();
+  await outbox.queueOffline(auth.offlineScope(),{content:'乙的待同步',sourceType:0},[]);
+  await auth.signOut(); ui.actor='a'; await auth.signIn();
+  const local='wxfile://draft_photo.jpg';
+  ui.files.set(local,'fixture image');
+  await outbox.queueOffline(auth.offlineScope(),{content:'甲的待同步',sourceType:0},[{id:'local',kind:'image',local,durationMs:0}]);
+  const settings=await mount('pages/settings/index'); settings.onShow();
+  ui.confirm=false;
+  const loginCount=ui.logins;
+  await settings.deleteAccount();
+  assert.equal(ui.logins,loginCount);
+  assert.ok(!ui.calls.some(call => call.path === '/api/v1/user/deletion'));
+  ui.confirm=true;
+  ui.handle=(request,base) => request.path==='/api/v1/user/deletion' ? rejected(422,42200) : base();
+  await settings.deleteAccount();
+  assert.equal(auth.sessionView().profile.id,fixtures.a.id);
+  assert.equal(outbox.pendingItems().length,1);
+  assert.ok(ui.storage.has(SESSION_KEY));
+  ui.handle=(request,base) => request.path==='/api/v1/user/deletion' ? success({deleted:true}) : base();
+  await settings.deleteAccount();
+  const deletion=ui.calls.at(-1);
+  assert.equal(deletion.method,'POST');
+  assert.equal(deletion.authorization,'Bearer '+'a'.repeat(43));
+  assert.deepEqual(deletion.body,{code:'wechat-code-a'});
+  assert.equal(auth.sessionView().profile,null);
+  assert.equal(settings.data.signedIn,false);
+  assert.ok(!ui.storage.has(SESSION_KEY));
+  assert.ok(!Array.from(ui.files.keys()).some(path => path.includes('/'+fixtures.a.id+'/')));
+  assert.ok(Array.from(ui.files.keys()).some(path => path.includes('/'+fixtures.b.id+'/')));
+  settings.onUnload();
+});
+
+test('详情保存到相册鉴权取原图；拒绝时提示权限，页面离开后不继续写入', async () => {
+  const ui=fixtureWx(), auth=await load('state/session.ts');
+  await auth.signOut(); await auth.signIn();
+  const id='321', original='/api/v1/attachments/'+id+'/content';
+  const row={...summary,content:'图片',note:'',zoneId:fixtures.a.zoneId,updatedAt:createdAt,attachmentCount:1,
+    attachments:[{id,kind:'image',path:original,thumbnailPath:original+'?variant=thumb',durationMs:0}],tagIds:[]};
+  ui.handle=(req,base) => req.path==='/api/v1/records/'+row.id ? success(row) : base();
+  let delayed, pause=false, writes=0, opened=0;
+  const fetched=[];
+  wx.downloadFile=(options) => {
+    const url=new URL(options.url);
+    assert.equal(options.header.Authorization,'Bearer '+'a'.repeat(43));
+    fetched.push(url.pathname+url.search);
+    const done=()=>options.success({statusCode:200,tempFilePath:url.search?'wxfile://thumb.jpg':'wxfile://original.jpg'});
+    if(!url.search&&pause) delayed=done; else queueMicrotask(done);
+    return {abort(){}};
+  };
+  wx.getSetting=({success})=>success({authSetting:{'scope.writePhotosAlbum':false}});
+  wx.openSetting=()=>{opened++;};
+  wx.saveImageToPhotosAlbum=(options)=>{
+    assert.equal(options.filePath,'wxfile://original.jpg');
+    if(++writes===1) options.fail({errMsg:'saveImageToPhotosAlbum:fail auth deny'});
+    else options.success();
+  };
+  const detail=await mount('pages/records/detail');
+  detail.onLoad({id:row.id}); detail.onShow(); await tick();
+  const event={detail:{id}};
+  await detail.savePhoto(event);
+  assert.deepEqual(fetched,[original+'?variant=thumb',original]);
+  assert.equal(opened,1);
+  await detail.savePhoto(event);
+  assert.equal(writes,2);
+  assert.equal(ui.toasts.at(-1),'已保存到相册');
+  pause=true;
+  const late=detail.savePhoto(event);
+  assert.equal(typeof delayed,'function');
+  detail.onHide(); delayed(); await late;
+  assert.equal(writes,2);
+  detail.onUnload(); await auth.signOut();
+});
+
+test('编辑可单独改识别字段、清空误识别、恢复自动且不改正文', async () => {
+  const ui=fixtureWx(), auth=await load('state/session.ts');
+  await auth.signOut(); await auth.signIn();
+  const row={...summary,content:'13800000000 北京市某路 1 号',note:'原备注',zoneId:fixtures.a.zoneId,updatedAt:createdAt,
+    attachments:[],tagIds:[],recognizedData:{phone:'13800000000',address:'北京市某路 1 号'},recognitionOverride:{url:'https://example.org',amount:'10元'}};
+  const path='/api/v1/records/'+row.id;
+  ui.handle=(request,base)=>request.path!==path ? base() : request.method==='PUT'
+    ? success({...row,version:2,recognitionOverride:request.body.recognitionOverride}) : success(row);
+  const edit=await mount('pages/records/edit');
+  edit.onLoad({id:row.id}); edit.onShow(); await tick();
+  edit.toggleFields();
+  const field = (key, value) => ({ detail:{value},currentTarget:{dataset:{key}} });
+  edit.changeField(field('phone','010-12345678'));
+  edit.changeField(field('address',''));
+  edit.resetField(field('url'));
+  const values=Object.fromEntries(edit.data.recognitionRows.map(({key,value})=>[key,value]));
+  assert.equal(values.phone,'010-12345678');
+  assert.equal(values.address,'');
+  assert.equal(values.url,'');
+  await edit.save();
+  const saved=ui.calls.find(call=>call.path===path&&call.method==='PUT');
+  assert.equal(saved.body.content,row.content);
+  assert.equal(saved.body.note,row.note);
+  assert.deepEqual(saved.body.recognitionOverride,{phone:'010-12345678',address:'',amount:'10元'});
+  edit.onUnload(); await auth.signOut();
+});
+
+test('日历跳过不存在的时间且按真实 23/25 小时日计算边界', async () => {
+  const calendar = await load('model/calendar.ts');
+  const zone='America/Los_Angeles';
+  assert.deepEqual(calendar.dateBounds('2026-03-08','2026-03-08',zone),{
+    startAt:'2026-03-08T08:00:00.000Z',endAt:'2026-03-09T07:00:00.000Z',
+  });
+  assert.equal(calendar.wallInstant('2026-03-08','02:30',zone),undefined);
+  assert.equal(calendar.wallInstant('2026-11-01','01:30',zone)?.toISOString(),'2026-11-01T08:30:00.000Z');
+  assert.deepEqual(calendar.dateBounds('','2026-12-09','Asia/Shanghai'),{
+    startAt:undefined,endAt:'2026-12-09T16:00:00.000Z',
+  });
+  assert.equal(calendar.dateBounds('2026-02-30','','UTC'),undefined);
+  assert.equal(calendar.dateBounds('','2026-02-30','UTC'),undefined);
 });

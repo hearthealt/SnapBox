@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.*;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.snapbox.controller.AttachmentController;
+import com.snapbox.controller.BackupController;
 import com.snapbox.controller.AuthController;
 import com.snapbox.controller.HealthController;
 import com.snapbox.controller.OrganizationController;
@@ -68,7 +69,7 @@ class OpenApiContractTest {
     private static Set<String> controllerOperations() {
         var routes = new TreeSet<String>();
         for (var controller : List.of(HealthController.class, AuthController.class, RecordController.class,
-                AttachmentController.class, RecognitionController.class, OrganizationController.class)) {
+                AttachmentController.class, RecognitionController.class, OrganizationController.class, BackupController.class)) {
             var root = AnnotatedElementUtils.findMergedAnnotation(controller, RequestMapping.class);
             Arrays.stream(controller.getDeclaredMethods()).forEach(method -> {
                 var mapping = AnnotatedElementUtils.findMergedAnnotation(method, RequestMapping.class);

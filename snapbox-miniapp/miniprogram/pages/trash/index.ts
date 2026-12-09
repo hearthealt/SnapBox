@@ -22,7 +22,7 @@ Page({
     try{
       const result=await listTrash(revision,next);if(!live())return;
       const previous=next?this.data.items:[];
-      const items=[...previous,...result.items.filter(item=>!previous.some(r=>r.id===item.id)).map(item=>({...item,description:'保留至 '+friendlyTime(item.purgeAfter)}))];
+      const items=[...previous,...result.items.filter(item=>!previous.some(r=>r.id===item.id)).map(item=>({...item,description:'保留至 '+friendlyTime(item.purgeAfter,undefined,profile.zoneId)}))];
       this.setData({items,cursor:result.nextCursor||''});
     }catch(error){if(live())this.setData({error:error instanceof Error?error.message:'加载失败'});}
     finally{if(live())this.setData({loading:false});}

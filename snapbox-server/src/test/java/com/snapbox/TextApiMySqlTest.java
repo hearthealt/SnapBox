@@ -7,6 +7,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.snapbox.entity.ReminderDelivery;
 import com.snapbox.entity.ReminderDelivery.Status;
 import com.snapbox.exception.ApiProblem;
 import com.snapbox.integration.recognition.LocalMediaText;
@@ -18,11 +19,13 @@ import com.snapbox.mapper.ReminderDeliveryMapper;
 import com.snapbox.mapper.UserMapper;
 import com.snapbox.security.Sessions;
 import com.snapbox.service.impl.ReminderDispatch;
+import com.snapbox.storage.LocalMediaStorage;
 import jakarta.servlet.http.Cookie;
 import java.awt.image.BufferedImage;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.security.MessageDigest;
 import java.time.Clock;
 import java.time.Instant;
@@ -33,6 +36,9 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipInputStream;
+import java.util.zip.ZipOutputStream;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
@@ -49,6 +55,7 @@ import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMock
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.mock.mockito.MockBean;
 import org.springframework.boot.test.mock.mockito.SpyBean;
+import org.springframework.context.ApplicationContext;
 import org.springframework.core.io.FileSystemResource;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
@@ -59,6 +66,7 @@ import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
 import org.springframework.test.web.servlet.ResultActions;
@@ -75,6 +83,8 @@ class TextApiMySqlTest {
     @Autowired ObjectMapper json;
     @Autowired JdbcTemplate jdbc;
     @Autowired DataSource db;
+    @Autowired LocalMediaStorage storage;
+    @Autowired ApplicationContext context;
     @Autowired Sessions sessions;
     @Autowired ReminderDeliveryMapper deliveries;
     @Autowired UserMapper users;
@@ -99,6 +109,11 @@ class TextApiMySqlTest {
         when(wechatLogin.exchange(anyString())).thenAnswer(call -> switch (call.getArgument(0, String.class)) {
             case "local-alice" -> new WechatCodeExchange.Identity("snapbox-local", "fixture-alice");
             case "local-bob" -> new WechatCodeExchange.Identity("snapbox-local", "fixture-bob");
+            case "local-delete", "local-delete-proof" -> new WechatCodeExchange.Identity("snapbox-local", "fixture-delete");
+            case "local-backup" -> new WechatCodeExchange.Identity("snapbox-local", "fixture-backup");
+            case "local-restore" -> new WechatCodeExchange.Identity("snapbox-local", "fixture-restore");
+            case "local-zone" -> new WechatCodeExchange.Identity("snapbox-local", "fixture-zone");
+            case "local-batch", "local-dups", "local-cycle" -> new WechatCodeExchange.Identity("snapbox-local", call.getArgument(0, String.class));
             default -> throw ApiProblem.badRequest("登录凭证无效或已过期");
         });
     }
@@ -134,7 +149,7 @@ class TextApiMySqlTest {
         String template = "fixture-reminder-template";
         var at = Instant.now().plusSeconds(3600).truncatedTo(ChronoUnit.MILLIS);
         var utc = LocalDateTime.ofInstant(at, ZoneOffset.UTC);
-        var write = json.writeValueAsBytes(Map.of("remindAt", at.toString(), "wechatTemplateId", template));
+        var write = json.writeValueAsBytes(Map.of("remindAt", at.toString(), "wechatTemplateId", template, "repeat", "daily"));
         doReturn(template).when(servicePolicy).templateFor("snapbox-local");
         doReturn("developer").when(servicePolicy).targetState();
 
@@ -182,6 +197,8 @@ class TextApiMySqlTest {
         }
         assertEquals(1, sends.get());
         assertEquals(Status.SENT, deliveries.status(Long.parseLong(alice.id()), Long.parseLong(id), utc));
+        new ReminderDispatch(deliveries, users, records, policy, sender, Clock.fixed(at.plusSeconds(86_405), ZoneOffset.UTC), transactions).sweep();
+        assertEquals(1, sends.get(), "下一次站内循环不得复用微信通知授权");
 
         mvc.perform(put(path).header(HttpHeaders.AUTHORIZATION, alice.bearer()).header("X-Record-Version", 4)
                 .contentType(MediaType.APPLICATION_JSON).content(write)).andExpect(status().isOk())
@@ -238,6 +255,113 @@ class TextApiMySqlTest {
         mvc.perform(get(profile).header(HttpHeaders.AUTHORIZATION, relogin.bearer()))
             .andExpect(status().isOk()).andExpect(jsonPath("$.data.nickname").value("整理员"))
             .andExpect(jsonPath("$.data.avatarPath").value(avatarPath));
+    }
+
+    @Test
+    void deletionRequiresMatchingWechatAndRetiresAllPrivateData() throws Exception {
+        var owner=login("local-delete");
+        var otherDevice=login("local-delete");
+        var otherUser=login("local-bob");
+        var otherRecord=saveText(otherUser,"其他账号不受注销影响");
+        var bytes=new ByteArrayOutputStream();
+        assertTrue(ImageIO.write(new BufferedImage(64,64,BufferedImage.TYPE_INT_RGB),"png",bytes));
+        byte[] png=bytes.toByteArray();
+        String proof="{\"code\":\"local-delete-proof\"}";
+        String deletion="/api/v1/user/deletion";
+        String profile="/api/v1/user/profile";
+        mvc.perform(multipart(profile).file(new MockMultipartFile("avatar","avatar.png","image/png",png))
+            .header(HttpHeaders.AUTHORIZATION,owner.bearer())).andExpect(status().isOk());
+        var mediaIds=new ArrayList<String>();
+        for (int i=0;i<2;i++) {
+            var upload=mvc.perform(multipart("/api/v1/attachments/upload")
+                .file(new MockMultipartFile("file","image.png","image/png",png))
+                .param("kind","image").param("uploadKey",UUID.randomUUID().toString())
+                .header(HttpHeaders.AUTHORIZATION,owner.bearer())).andExpect(status().isOk()).andReturn();
+            mediaIds.add(body(upload).required("data").required("id").textValue());
+        }
+        var tagReply=mvc.perform(post("/api/v1/tags").header(HttpHeaders.AUTHORIZATION,owner.bearer())
+            .contentType(MediaType.APPLICATION_JSON).content("{\"name\":\"注销用标签\"}"))
+            .andExpect(status().isOk()).andReturn();
+        String tag=body(tagReply).required("data").required("id").textValue();
+        String record=body(create(owner,UUID.randomUUID().toString(),Map.of("content","待注销的图文",
+            "attachmentIds",List.of(mediaIds.getFirst()),"tagIds",List.of(tag))).andExpect(status().isCreated()).andReturn())
+            .required("data").required("id").textValue();
+        String trashed=saveText(owner,"回收站也要清空");
+        mvc.perform(delete(RECORDS+"/"+trashed).header(HttpHeaders.AUTHORIZATION,owner.bearer())
+            .header("X-Record-Version",1)).andExpect(status().isOk());
+        var time=Instant.now().plusSeconds(3600).truncatedTo(ChronoUnit.MILLIS);
+        var utc=LocalDateTime.ofInstant(time,ZoneOffset.UTC);
+        deliveries.add(new ReminderDelivery(Long.parseLong(record),Long.parseLong(owner.id()),2,utc,"deletion-template","developer"));
+        jdbc.update("UPDATE sb_record SET version=2,remind_at=? WHERE id=?",utc,record);
+        var paths=new ArrayList<>(jdbc.queryForList("SELECT stored_path FROM sb_attachment WHERE user_id=? UNION ALL SELECT thumb_path FROM sb_attachment WHERE user_id=?",
+            String.class,owner.id(),owner.id()));
+        paths.add(jdbc.queryForObject("SELECT avatar_path FROM sb_user WHERE id=?",String.class,owner.id()));
+        assertEquals(5,paths.size());
+        for(String path:paths) assertTrue(Files.isRegularFile(storage.read(path)));
+
+        mvc.perform(post(deletion).contentType(MediaType.APPLICATION_JSON).content(proof)).andExpect(status().isUnauthorized());
+        mvc.perform(post(deletion).header(HttpHeaders.AUTHORIZATION,owner.bearer()).contentType(MediaType.APPLICATION_JSON)
+            .content("{\"code\":\"local-bob\"}")).andExpect(status().isUnprocessableEntity());
+        mvc.perform(get(RECORDS+"/"+record).header(HttpHeaders.AUTHORIZATION,otherDevice.bearer())).andExpect(status().isOk());
+        mvc.perform(post(deletion).header(HttpHeaders.AUTHORIZATION,owner.bearer()).contentType(MediaType.APPLICATION_JSON)
+            .content(proof)).andExpect(status().isOk()).andExpect(jsonPath("$.data.deleted").value(true));
+
+        for (var session : List.of(owner,otherDevice)) {
+            mvc.perform(get(profile).header(HttpHeaders.AUTHORIZATION,session.bearer())).andExpect(status().isUnauthorized());
+            mvc.perform(get("/api/v1/attachments/"+mediaIds.getFirst()+"/content").header(HttpHeaders.AUTHORIZATION,session.bearer()))
+                .andExpect(status().isUnauthorized());
+        }
+        for (String table : List.of("sb_session","sb_attachment","sb_record","sb_record_tag","sb_tag","sb_idempotency_key","sb_reminder_delivery")) {
+            assertEquals(0,jdbc.queryForObject("SELECT COUNT(*) FROM "+table+" WHERE user_id=?",Integer.class,owner.id()),table);
+        }
+        assertEquals(0,jdbc.queryForObject("SELECT COUNT(*) FROM sb_user WHERE id=?",Integer.class,owner.id()));
+        for (String path:paths) {
+            assertEquals(1,jdbc.queryForObject("SELECT COUNT(*) FROM sb_media_gc WHERE path=?",Integer.class,path));
+            jdbc.update("UPDATE sb_media_gc SET eligible_at=UTC_TIMESTAMP(3) WHERE path=?",path);
+        }
+        ReflectionTestUtils.invokeMethod(context.getBean("mediaCleanup"),"sweep");
+        for (String path:paths) {
+            assertEquals(0,jdbc.queryForObject("SELECT COUNT(*) FROM sb_media_gc WHERE path=?",Integer.class,path));
+            assertThrows(ApiProblem.class,()->storage.read(path));
+        }
+        mvc.perform(get(RECORDS+"/"+otherRecord).header(HttpHeaders.AUTHORIZATION,otherUser.bearer())).andExpect(status().isOk());
+        var fresh=login("local-delete");
+        assertNotEquals(owner.id(),fresh.id());
+        mvc.perform(get(RECORDS).header(HttpHeaders.AUTHORIZATION,fresh.bearer()))
+            .andExpect(status().isOk()).andExpect(jsonPath("$.data.items").isEmpty());
+    }
+
+    @Test
+    void profileZoneAndRecognitionOverridesPersistWithoutMovingAnExistingReminder() throws Exception {
+        var owner=login("local-zone");
+        String content="电话 13800000000";
+        String id=saveText(owner,content), path=RECORDS+"/"+id;
+        String profile="/api/v1/user/profile";
+        var instant=Instant.now().plusSeconds(7200).truncatedTo(ChronoUnit.MILLIS);
+        var headers=new HttpHeaders();
+        headers.set(HttpHeaders.AUTHORIZATION,owner.bearer());
+        mvc.perform(put(path+"/reminder").headers(headers).header("X-Record-Version",1)
+            .contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsBytes(Map.of("remindAt",instant.toString()))))
+            .andExpect(status().isOk());
+        mvc.perform(post(profile).headers(headers).contentType(MediaType.APPLICATION_JSON).content("{\"zoneId\":\"bad-zone\"}"))
+            .andExpect(status().isUnprocessableEntity());
+        mvc.perform(post(profile).headers(headers).contentType(MediaType.APPLICATION_JSON).content("{\"zoneId\":\"America/New_York\"}"))
+            .andExpect(status().isOk()).andExpect(jsonPath("$.data.zoneId").value("America/New_York"));
+        var otherDevice=login("local-zone");
+        mvc.perform(get(profile).header(HttpHeaders.AUTHORIZATION,otherDevice.bearer())).andExpect(status().isOk())
+            .andExpect(jsonPath("$.data.zoneId").value("America/New_York"));
+        var changed=body(mvc.perform(put(path).headers(headers).header("X-Record-Version",2).contentType(MediaType.APPLICATION_JSON)
+            .content(json.writeValueAsBytes(Map.of("content",content,"recognitionOverride",Map.of("phone","010-12345678","address","")))))
+            .andExpect(status().isOk()).andExpect(jsonPath("$.data.content").value(content))
+            .andExpect(jsonPath("$.data.recognizedData.phone").value("13800000000"))
+            .andExpect(jsonPath("$.data.recognitionOverride.phone").value("010-12345678"))
+            .andExpect(jsonPath("$.data.recognitionOverride.address").value("")).andReturn()).required("data");
+        assertEquals(instant,Instant.parse(changed.required("remindAt").textValue()));
+        mvc.perform(put(path).headers(headers).header("X-Record-Version",3).contentType(MediaType.APPLICATION_JSON)
+            .content(json.writeValueAsBytes(Map.of("content",content,"recognitionOverride",Map.of()))))
+            .andExpect(status().isOk()).andExpect(jsonPath("$.data.recognitionOverride.phone").doesNotExist());
+        mvc.perform(get(RECORDS+"/"+saveText(owner,"使用新时区")).headers(headers)).andExpect(status().isOk())
+            .andExpect(jsonPath("$.data.zoneId").value("America/New_York"));
     }
 
     @Test
@@ -604,6 +728,173 @@ class TextApiMySqlTest {
         mvc.perform(get(recognition).header(HttpHeaders.AUTHORIZATION, owner)).andExpect(status().isNotFound());
         mvc.perform(get(RECORDS).param("keyword", "Beta821").header(HttpHeaders.AUTHORIZATION, owner)).andExpect(status().isOk())
             .andExpect(jsonPath("$.data.items").isEmpty());
+    }
+
+    @Test
+    void batchIsPrivateAndUsesAllVersionsBeforeMutating() throws Exception {
+        var actor=login("local-batch");
+        var other=login("local-bob");
+        String a=saveText(actor,"批量归档记录 A"), b=saveText(actor,"批量归档记录 B"), outsider=saveText(other,"其他账号记录");
+        var when=Instant.now().plusSeconds(3600);
+        mvc.perform(put(RECORDS+"/"+a+"/reminder").header(HttpHeaders.AUTHORIZATION,actor.bearer()).header("X-Record-Version",1)
+            .contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsBytes(Map.of("remindAt",when,"repeat","weekly"))))
+            .andExpect(status().isOk()).andExpect(jsonPath("$.data.reminderRepeat").value("weekly"));
+        mvc.perform(postOrganization(actor,"batch",Map.of("action","archive","records",List.of(
+            Map.of("id",a,"version",2),Map.of("id",b,"version",2))))).andExpect(status().isConflict());
+        mvc.perform(postOrganization(actor,"batch",Map.of("action","trash","records",List.of(
+            Map.of("id",a,"version",2),Map.of("id",outsider,"version",1))))).andExpect(status().isNotFound());
+        mvc.perform(get(RECORDS+"/"+a).header(HttpHeaders.AUTHORIZATION,actor.bearer()))
+            .andExpect(status().isOk()).andExpect(jsonPath("$.data.status").value(0)).andExpect(jsonPath("$.data.version").value(2))
+            .andExpect(jsonPath("$.data.reminderRepeat").value("weekly"));
+        mvc.perform(postOrganization(actor,"batch",Map.of("action","archive","records",List.of(
+            Map.of("id",a,"version",2),Map.of("id",b,"version",1))))).andExpect(status().isOk()).andExpect(jsonPath("$.data.updated").value(2));
+        mvc.perform(get(RECORDS+"/"+a).header(HttpHeaders.AUTHORIZATION,actor.bearer()))
+            .andExpect(jsonPath("$.data.status").value(2)).andExpect(jsonPath("$.data.remindAt").doesNotExist());
+        mvc.perform(postOrganization(actor,"batch",Map.of("action","trash","records",List.of(
+            Map.of("id",a,"version",3),Map.of("id",b,"version",2))))).andExpect(status().isOk()).andExpect(jsonPath("$.data.updated").value(2));
+        mvc.perform(get("/api/v1/trash/records").header(HttpHeaders.AUTHORIZATION,actor.bearer()))
+            .andExpect(status().isOk()).andExpect(jsonPath("$.data.items.length()").value(2));
+    }
+
+    @Test
+    void duplicateHintsDoNotReadOtherUsersAndRecognizePureMedia() throws Exception {
+        var actor=login("local-dups");
+        var other=login("local-bob");
+        String text="https://example.test/相同收纳", id=saveText(actor,"  " + text + " ");
+        saveText(other,text);
+        var body=Map.of("content",text,"attachmentIds",List.of());
+        mvc.perform(postOrganization(actor,"duplicates",body)).andExpect(status().isOk())
+            .andExpect(jsonPath("$.data.length()").value(1)).andExpect(jsonPath("$.data[0].id").value(id));
+        mvc.perform(delete(RECORDS+"/"+id).header(HttpHeaders.AUTHORIZATION,actor.bearer()).header("X-Record-Version",1))
+            .andExpect(status().isOk());
+        mvc.perform(postOrganization(actor,"duplicates",body)).andExpect(status().isOk()).andExpect(jsonPath("$.data").isEmpty());
+        var image=new BufferedImage(22,24,BufferedImage.TYPE_INT_RGB);
+        var bytes=new ByteArrayOutputStream(); assertTrue(ImageIO.write(image,"png",bytes));
+        var file=new MockMultipartFile("file","fixture.png","image/png",bytes.toByteArray());
+        var draft=stageRecognitionFile(actor,"image",file);
+        var saved=body(create(actor,UUID.randomUUID().toString(),Map.of("content","","sourceType",2,"attachmentIds",List.of(draft)))
+            .andExpect(status().isCreated()).andReturn()).required("data").required("id").asText();
+        var duplicate=stageRecognitionFile(actor,"image",file);
+        var onlyMedia=Map.of("content","","attachmentIds",List.of(duplicate));
+        mvc.perform(postOrganization(actor,"duplicates",onlyMedia)).andExpect(status().isOk())
+            .andExpect(jsonPath("$.data.length()").value(1)).andExpect(jsonPath("$.data[0].id").value(saved));
+        mvc.perform(postOrganization(other,"duplicates",onlyMedia)).andExpect(status().isNotFound());
+        create(actor,UUID.randomUUID().toString(),Map.of("content","","sourceType",2,"attachmentIds",List.of(duplicate)))
+            .andExpect(status().isCreated());
+    }
+
+    @Test
+    void recurringReminderReportsNextAndLatestWithoutWritingRecordVersions() throws Exception {
+        var actor=login("local-cycle");
+        String id=saveText(actor,"站内循环更新"), path=RECORDS+"/"+id;
+        var now=Instant.now().truncatedTo(ChronoUnit.MILLIS);
+        var first=now.minusSeconds(2*86_400+600);
+        jdbc.update("UPDATE sb_record SET remind_at=?,reminder_repeat='daily',reminder_zone='UTC' WHERE id=?",
+            LocalDateTime.ofInstant(first,ZoneOffset.UTC),id);
+        var item=body(mvc.perform(get(path).header(HttpHeaders.AUTHORIZATION,actor.bearer())).andExpect(status().isOk())
+            .andExpect(jsonPath("$.data.version").value(1)).andExpect(jsonPath("$.data.reminderRepeat").value("daily"))
+            .andReturn()).required("data");
+        assertEquals(first.plusSeconds(2*86_400),Instant.parse(item.required("lastRemindedAt").asText()));
+        assertEquals(first.plusSeconds(3*86_400),Instant.parse(item.required("remindAt").asText()));
+        mvc.perform(get("/api/v1/reminders").header(HttpHeaders.AUTHORIZATION,actor.bearer())).andExpect(status().isOk())
+            .andExpect(jsonPath("$.data[0].reminderRepeat").value("daily"));
+        mvc.perform(delete(path+"/reminder").header(HttpHeaders.AUTHORIZATION,actor.bearer()).header("X-Record-Version",1))
+            .andExpect(status().isOk()).andExpect(jsonPath("$.data.remindAt").doesNotExist());
+    }
+
+    private org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder postOrganization(Login actor,String action,Object data) throws Exception {
+        return post(RECORDS+"/"+action).header(HttpHeaders.AUTHORIZATION,actor.bearer()).contentType(MediaType.APPLICATION_JSON)
+            .content(json.writeValueAsBytes(data));
+    }
+
+    @Test
+    void backupRoundTripWithOverFiveHundredRecordsMediaAndIdempotentRestore() throws Exception {
+        var source=login("local-backup");
+        var target=login("local-restore");
+        var unrelated=login("local-bob");
+        var before=saveText(target,"原有记录不能被覆盖");
+        var tag=body(mvc.perform(post("/api/v1/tags").header(HttpHeaders.AUTHORIZATION,source.bearer()).contentType(MediaType.APPLICATION_JSON)
+            .content("{\"name\":\"项目备份\"}")).andExpect(status().isOk()).andReturn()).required("data").required("id").textValue();
+        mvc.perform(post("/api/v1/tags").header(HttpHeaders.AUTHORIZATION,target.bearer()).contentType(MediaType.APPLICATION_JSON)
+            .content("{\"name\":\"项目备份\"}")).andExpect(status().isOk());
+        var picture=new ByteArrayOutputStream();
+        ImageIO.write(new BufferedImage(64,32,BufferedImage.TYPE_INT_RGB),"png",picture);
+        var voice=new byte[100];
+        voice[0]=(byte)0xff; voice[1]=(byte)0xf3; voice[2]=(byte)0x80; voice[3]=(byte)0xc4;
+        String img=stageRecognitionFile(source,"image",new MockMultipartFile("file","fixture.png","image/png",picture.toByteArray()));
+        String audio=stageRecognitionFile(source,"voice",new MockMultipartFile("file","fixture.mp3","audio/mpeg",voice));
+        // 放在最前一条，后续故意毁掉末尾，验证此前已写入的记录和附件一起回滚。
+        String id=body(create(source,UUID.randomUUID().toString(),Map.of("title","测试备份原件","content","备份正文","note","备份备注",
+            "attachmentIds",List.of(img,audio),"tagIds",List.of(tag),"recognitionOverride",Map.of("phone","010-12345678")))
+            .andExpect(status().isCreated()).andReturn()).required("data").required("id").textValue();
+        jdbc.update("UPDATE sb_attachment SET text_status='READY',extracted_text='备份识别文字782' WHERE user_id=? AND id=?",source.id(),img);
+        var original=new ArrayList<byte[]>();
+        for (String media : List.of(img,audio)) {
+            var response=mvc.perform(get("/api/v1/attachments/"+media+"/content").header(HttpHeaders.AUTHORIZATION,source.bearer()))
+                .andExpect(status().isOk()).andReturn().getResponse();
+            original.add(response.getContentAsByteArray());
+        }
+        mvc.perform(put(RECORDS+"/"+id+"/favorite").header(HttpHeaders.AUTHORIZATION,source.bearer()).header("X-Record-Version",1)
+            .contentType(MediaType.APPLICATION_JSON).content("{\"favorite\":true}")).andExpect(status().isOk());
+        mvc.perform(put(RECORDS+"/"+id+"/status").header(HttpHeaders.AUTHORIZATION,source.bearer()).header("X-Record-Version",2)
+            .contentType(MediaType.APPLICATION_JSON).content("{\"status\":2}")).andExpect(status().isOk());
+        String trashed=saveText(source,"备份中的回收站记录");
+        mvc.perform(delete(RECORDS+"/"+trashed).header(HttpHeaders.AUTHORIZATION,source.bearer()).header("X-Record-Version",1))
+            .andExpect(status().isOk());
+        jdbc.batchUpdate("""
+            INSERT INTO sb_record(user_id,title,content,source_type,content_type,zone_id,created_at,updated_at)
+            VALUES (?,?,?,0,0,'UTC',UTC_TIMESTAMP(3),UTC_TIMESTAMP(3))
+            """,java.util.stream.IntStream.range(0,503).mapToObj(i->new Object[]{source.id(),"备份样本"+i,"内容"+i}).toList());
+
+        jdbc.update("UPDATE sb_record SET remind_at=UTC_TIMESTAMP(3)+INTERVAL 1 DAY,reminder_repeat='monthly',reminder_zone='UTC' WHERE user_id=? AND title='备份样本0'",source.id());
+        String endpoint="/api/v1/backup";
+        mvc.perform(get(endpoint)).andExpect(status().isUnauthorized());
+        byte[] archive=mvc.perform(get(endpoint).header(HttpHeaders.AUTHORIZATION,source.bearer())).andExpect(status().isOk())
+            .andExpect(content().contentType("application/zip")).andExpect(header().string("Cache-Control","no-store"))
+            .andReturn().getResponse().getContentAsByteArray();
+        var invalid=new ByteArrayOutputStream();
+        try (var in=new ZipInputStream(new ByteArrayInputStream(archive)); var out=new ZipOutputStream(invalid)) {
+            for (ZipEntry entry;(entry=in.getNextEntry())!=null;) {
+                out.putNextEntry(new ZipEntry(entry.getName().equals("complete.json")?"../not-a-manifest.json":entry.getName()));
+                in.transferTo(out);
+                out.closeEntry();
+            }
+        }
+        var broken=new MockMultipartFile("file","bad.zip","application/zip",invalid.toByteArray());
+        mvc.perform(multipart(endpoint+"/restore").file(broken).header(HttpHeaders.AUTHORIZATION,target.bearer()))
+            .andExpect(status().isUnprocessableEntity()).andExpect(jsonPath("$.code").value(42210));
+        assertEquals(1,jdbc.queryForObject("SELECT COUNT(*) FROM sb_record WHERE user_id=?",Integer.class,target.id()));
+        assertEquals(0,jdbc.queryForObject("SELECT COUNT(*) FROM sb_attachment WHERE user_id=?",Integer.class,target.id()));
+
+        var zip=new MockMultipartFile("file","snapbox.zip","application/zip",archive);
+        mvc.perform(multipart(endpoint+"/restore").file(zip)).andExpect(status().isUnauthorized());
+        mvc.perform(multipart(endpoint+"/restore").file(zip).header(HttpHeaders.AUTHORIZATION,target.bearer())).andExpect(status().isOk())
+            .andExpect(jsonPath("$.data.records").value(505)).andExpect(jsonPath("$.data.attachments").value(2))
+            .andExpect(jsonPath("$.data.tagsAdded").value(0)).andExpect(jsonPath("$.data.duplicate").value(false));
+        mvc.perform(multipart(endpoint+"/restore").file(zip).header(HttpHeaders.AUTHORIZATION,target.bearer())).andExpect(status().isOk())
+            .andExpect(jsonPath("$.data.duplicate").value(true));
+        assertEquals(506,jdbc.queryForObject("SELECT COUNT(*) FROM sb_record WHERE user_id=?",Integer.class,target.id()));
+        assertEquals(1,jdbc.queryForObject("SELECT COUNT(*) FROM sb_record WHERE user_id=? AND reminder_repeat='monthly' AND reminder_zone='UTC'",Integer.class,target.id()));
+        mvc.perform(get(RECORDS+"/"+before).header(HttpHeaders.AUTHORIZATION,target.bearer()))
+            .andExpect(jsonPath("$.data.content").value("原有记录不能被覆盖"));
+        mvc.perform(get(RECORDS+"/"+id).header(HttpHeaders.AUTHORIZATION,target.bearer())).andExpect(status().isNotFound());
+        long restored=jdbc.queryForObject("SELECT id FROM sb_record WHERE user_id=? AND title='测试备份原件'",Long.class,target.id());
+        var detail=body(mvc.perform(get(RECORDS+"/"+restored).header(HttpHeaders.AUTHORIZATION,target.bearer()))
+            .andExpect(status().isOk()).andExpect(jsonPath("$.data.status").value(2)).andExpect(jsonPath("$.data.favorite").value(true))
+            .andExpect(jsonPath("$.data.recognitionOverride.phone").value("010-12345678")).andReturn()).required("data");
+        assertEquals("备份备注",detail.path("note").asText());
+        assertEquals(1,detail.required("tagIds").size());
+        for (int i=0;i<2;i++) {
+            var file=detail.required("attachments").get(i);
+            String path=file.required("path").asText();
+            var response=mvc.perform(get(path).header(HttpHeaders.AUTHORIZATION,target.bearer())).andExpect(status().isOk()).andReturn().getResponse();
+            assertArrayEquals(original.get(i),response.getContentAsByteArray());
+            mvc.perform(get(path).header(HttpHeaders.AUTHORIZATION,unrelated.bearer())).andExpect(status().isNotFound());
+        }
+        mvc.perform(get(RECORDS).header(HttpHeaders.AUTHORIZATION,target.bearer()).param("status","2").param("keyword","备份识别文字782"))
+            .andExpect(status().isOk()).andExpect(jsonPath("$.data.items.length()").value(1));
+        mvc.perform(get("/api/v1/trash/records").header(HttpHeaders.AUTHORIZATION,target.bearer())).andExpect(status().isOk())
+            .andExpect(jsonPath("$.data.items[0].title").value("备份中的回收站记录"));
     }
 
     private String stageRecognitionFile(Login user, String kind, MockMultipartFile file) throws Exception {

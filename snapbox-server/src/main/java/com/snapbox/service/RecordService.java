@@ -13,7 +13,9 @@ public interface RecordService {
     Detail edit(AuthScope scope,long id,int version,CreateRequest input);
     Detail favorite(AuthScope scope,long id,int version,Boolean value);
     Detail status(AuthScope scope,long id,int version,Integer value);
-    Detail reminder(AuthScope scope,long id,int version,Instant at,String wechatTemplateId);
+    Detail reminder(AuthScope scope,long id,int version,Instant at,String wechatTemplateId,String repeat);
+    BatchResult batch(AuthScope scope,BatchChange input);
+    List<Duplicate> duplicates(AuthScope scope,DuplicateCheck input);
     TrashItem trash(AuthScope scope,long id,int version);
     TrashPage trashPage(AuthScope scope,int limit,String cursor);
     Detail restore(AuthScope scope,long id,int version);

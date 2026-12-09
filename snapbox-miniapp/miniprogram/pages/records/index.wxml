@@ -1,5 +1,26 @@
 <sb-header title="收纳" />
-<view class="screen inbox">
+<view class="screen inbox {{authenticated ? 'inbox-listing' : ''}} {{selecting ? 'batch-mode' : ''}}">
+  <block wx:if="{{authenticated}}">
+    <view class="inbox-toolbar">
+      <view class="search-line">
+        <sb-icon class="search-icon" name="search" size="32" />
+        <input class="search-input" value="{{searchText}}" maxlength="100" placeholder="搜索收纳" confirm-type="search" bindinput="inputSearch" bindconfirm="find" />
+        <button wx:if="{{searchText || keyword}}" size="mini" class="sb-button clear-search" aria-label="清空搜索" bindtap="clearSearch" hover-class="pressed"><sb-icon name="close" size="24" /></button>
+        <button size="mini" class="sb-button submit-search" bindtap="find" hover-class="pressed">搜索</button>
+      </view>
+      <button size="mini" class="sb-button filter-trigger {{chips.length ? 'filter-active' : ''}}" bindtap="openFilter" aria-expanded="{{panelOpen}}" aria-label="{{chips.length ? '筛选，已选' + chips.length + '项' : '筛选'}}" hover-class="pressed">
+        <sb-icon name="filter" size="30" /><text>筛选</text><text wx:if="{{chips.length}}" class="filter-count">{{chips.length}}</text>
+      </button>
+      <button wx:if="{{!offline && !offlineCopy && (groups.length || photos.length)}}" size="mini" class="sb-button batch-toggle {{selecting ? 'filter-active' : ''}}" bindtap="toggleBatch" disabled="{{batching || loading}}" hover-class="pressed" aria-pressed="{{selecting}}">{{selecting ? '退出' : '批量'}}</button>
+    </view>
+    <scroll-view wx:if="{{chips.length}}" class="applied-filters" scroll-x="{{true}}">
+      <view class="applied-track">
+        <button wx:for="{{chips}}" wx:key="id" size="mini" class="sb-button applied-chip" data-kind="{{item.id}}" bindtap="removeFilter" aria-label="{{'移除筛选：' + item.label}}" hover-class="pressed">
+          <view class="chip-face"><text class="chip-label">{{item.label}}</text><sb-icon name="close" size="19" /></view>
+        </button>
+      </view>
+    </scroll-view>
+  </block>
   <view wx:if="{{pending.length}}" class="sheet pending-sheet">
     <view class="pending-toolbar">
       <text class="pending-count">待同步 {{pending.length}}</text>
@@ -8,7 +29,7 @@
     </view>
     <block wx:for="{{pending}}" wx:key="key">
       <button size="mini" class="sb-button pending-row" data-key="{{item.key}}" bindtap="togglePending" hover-class="pressed" aria-expanded="{{pendingOpen.key === item.key}}">
-        <text class="pending-title">{{item.title}}</text><text wx:if="{{item.problem}}" class="pending-problem">需处理</text><sb-icon name="chevron" size="22" />
+        <text wx:if="{{item.action}}" class="pending-problem">{{item.action === 'edit' ? '编辑' : '移入回收站'}}</text><text class="pending-title">{{item.title}}</text><text wx:if="{{item.problem}}" class="pending-problem">需处理</text><sb-icon name="chevron" size="22" />
       </button>
       <view wx:if="{{pendingOpen.key === item.key}}" class="pending-body">
         <text wx:if="{{pendingOpen.content}}" class="pending-text" user-select="true">{{pendingOpen.content}}</text>
@@ -16,8 +37,9 @@
         <attachment-strip wx:if="{{pendingOpen.files.length}}" items="{{pendingOpen.files}}" bind:open="openPendingMedia" />
         <text wx:if="{{pendingOpen.problem}}" class="pending-problem">{{pendingOpen.problem}}</text>
         <view class="pending-actions">
+          <button wx:if="{{pendingOpen.recordId}}" size="mini" class="sb-button pending-action" bindtap="openPendingRecord" hover-class="pressed">查看原记录</button>
           <button wx:if="{{pendingOpen.content || pendingOpen.note}}" size="mini" class="sb-button pending-action" bindtap="copyPending" hover-class="pressed">复制文字</button>
-          <button size="mini" class="sb-button pending-action" bindtap="discardPendingItem" disabled="{{syncing}}" hover-class="pressed">移除本机</button>
+          <button size="mini" class="sb-button pending-action" bindtap="discardPendingItem" disabled="{{syncing}}" hover-class="pressed">{{pendingOpen.action === 'trash' ? '撤销移除' : '移除本机'}}</button>
         </view>
       </view>
     </block>
@@ -34,61 +56,99 @@
     </view>
   </view>
   <block wx:else>
-    <view class="sheet search-line">
-      <sb-icon class="search-icon" name="search" size="34" />
-      <input class="search-input" value="{{keyword}}" maxlength="100" placeholder="搜标题、内容、标签" confirm-type="search" bindinput="inputSearch" bindconfirm="find" />
-      <button wx:if="{{keyword}}" size="mini" class="sb-button clear-search" aria-label="清空搜索" bindtap="clearSearch" hover-class="pressed"><sb-icon name="close" size="25" /></button>
-      <button size="mini" class="sb-button submit-search" bindtap="find" hover-class="pressed">搜索</button>
+    <text wx:if="{{offlineCopy}}" class="offline-scope">离线副本 · 仅显示本机已下载的记录</text>
+    <view wx:if="{{photos.length}}" class="inbox-grid">
+      <record-row class="inbox-photo" wx:for="{{photos}}" wx:key="id" item="{{item}}" layout="gallery" selecting="{{selecting}}" selected="{{!!selected[item.id]}}" bind:open="open" />
     </view>
-    <view class="filter-strip">
-      <button size="mini" class="sb-button filter-trigger {{type.id !== 'all' ? 'filter-active' : ''}}" data-kind="type" bindtap="openFilter" aria-label="{{'类型：' + type.name}}" hover-class="pressed">
-        <view class="filter-copy"><text class="filter-label">类型</text><text class="filter-value">{{type.id === 'all' ? '全部' : type.name}}</text></view><sb-icon class="filter-chevron" name="chevron" size="22" />
-      </button>
-      <button size="mini" class="sb-button filter-trigger {{status.id !== 'open' ? 'filter-active' : ''}}" data-kind="status" bindtap="openFilter" aria-label="{{'状态：' + status.name}}" hover-class="pressed">
-        <view class="filter-copy"><text class="filter-label">状态</text><text class="filter-value">{{status.name}}</text></view><sb-icon class="filter-chevron" name="chevron" size="22" />
-      </button>
-      <button size="mini" class="sb-button filter-trigger {{tag.id !== 'all' ? 'filter-active' : ''}}" data-kind="tag" bindtap="openFilter" aria-label="{{'标签：' + tag.name}}" hover-class="pressed">
-        <view class="filter-copy"><text class="filter-label">标签</text><text class="filter-value">{{tag.id === 'all' ? '全部' : tag.name}}</text></view><sb-icon class="filter-chevron" name="chevron" size="22" />
-      </button>
-      <button size="mini" class="sb-button favorite-filter {{favorite ? 'favorite-active' : ''}}" bindtap="toggleFavorite" aria-label="{{favorite ? '取消仅看收藏' : '仅看收藏'}}" hover-class="pressed">
-        <sb-icon name="{{favorite ? 'star-on' : 'star'}}" size="32" /><text>收藏</text>
-      </button>
-    </view>
-    <view wx:if="{{items.length}}" class="{{current.contentType === 6 ? 'index-grid' : 'sheet index-list'}}">
-      <record-row class="index-item" wx:for="{{items}}" wx:key="id" item="{{item}}" layout="{{current.contentType === 6 ? 'gallery' : 'catalog'}}" bind:open="open" />
+    <view wx:elif="{{groups.length}}" class="inbox-groups">
+      <view class="inbox-day" wx:for="{{groups}}" wx:for-item="group" wx:key="day">
+        <text class="day-heading">{{group.label}}</text>
+        <view class="day-list">
+          <record-row class="day-record" wx:for="{{group.items}}" wx:key="id" item="{{item}}" layout="catalog" selecting="{{selecting}}" selected="{{!!selected[item.id]}}" bind:open="open" />
+        </view>
+      </view>
     </view>
     <view wx:if="{{error}}" class="inbox-message"><text>{{error}}</text><button size="mini" class="sb-button inbox-retry" bindtap="retry" hover-class="pressed">重新加载</button></view>
-    <view wx:elif="{{loading}}" class="inbox-message"><text>加载中</text></view>
-    <view wx:elif="{{!items.length && (hasFilters || !pending.length)}}" class="inbox-message">
-      <text>{{hasFilters ? '没有符合条件的收纳' : '暂无收纳'}}</text>
-      <button wx:if="{{hasFilters}}" size="mini" class="sb-button inbox-retry" bindtap="resetFilters" hover-class="pressed">清除筛选</button>
+    <view wx:elif="{{loading}}" class="inbox-message">加载中</view>
+    <view wx:elif="{{!photos.length && !groups.length && (chips.length || keyword || !pending.length)}}" class="inbox-message">
+      <text>{{chips.length || keyword ? '没有符合条件的收纳' : '暂无收纳'}}</text>
+      <button wx:if="{{chips.length}}" size="mini" class="sb-button inbox-retry" bindtap="resetFilters" hover-class="pressed">清除筛选</button>
+      <button wx:elif="{{keyword}}" size="mini" class="sb-button inbox-retry" bindtap="clearSearch" hover-class="pressed">清空搜索</button>
     </view>
-    <button size="mini" class="sb-button create" hover-class="pressed" aria-label="新建收纳" bindtap="create"><sb-icon name="plus-white" size="46" /></button>
+    <button wx:if="{{!selecting}}" size="mini" class="sb-button create" hover-class="pressed" aria-label="新建收纳" bindtap="create"><sb-icon name="plus-white" size="42" /></button>
   </block>
+  <view wx:if="{{selecting}}" class="batch-bar">
+    <button size="mini" class="sb-button batch-select" bindtap="selectLoaded" disabled="{{batching || loading}}" hover-class="pressed">选已加载</button>
+    <text class="batch-count" role="status">已选 {{selectedCount}}</text>
+    <button wx:if="{{applied.status !== '2'}}" size="mini" class="sb-button batch-action" data-action="archive" bindtap="runBatch" disabled="{{!selectedCount || batching}}" hover-class="pressed">归档</button>
+    <button size="mini" class="sb-button batch-action batch-danger" data-action="trash" bindtap="runBatch" disabled="{{!selectedCount || batching}}" hover-class="pressed">移入回收站</button>
+  </view>
 </view>
 <page-container show="{{authenticated && panelOpen}}" position="bottom" round="{{true}}" duration="{{200}}" overlay-style="background: rgba(22, 23, 27, .38);" bind:clickoverlay="closeFilter" bind:afterleave="closeFilter">
   <view class="panel-body filter-panel">
     <view class="panel-heading">
-      <text class="panel-title">{{panelKind === 'type' ? '内容类型' : (panelKind === 'status' ? '记录状态' : '标签')}}</text>
-      <button size="mini" class="sb-button panel-close" aria-label="关闭筛选" bindtap="closeFilter" hover-class="pressed"><sb-icon name="close" size="32" /></button>
+      <text class="panel-title">筛选</text>
+      <button size="mini" class="sb-button panel-close" aria-label="关闭筛选" bindtap="closeFilter" hover-class="pressed"><sb-icon name="close" size="30" /></button>
     </view>
-    <view wx:if="{{panelKind !== 'tag'}}" class="filter-options-grid">
-      <button wx:for="{{panelKind === 'type' ? typeOptions : statusOptions}}" wx:key="id" size="mini" class="sb-button filter-option grid-option {{item.id === (panelKind === 'type' ? type.id : status.id) ? 'choice-selected' : ''}}" data-id="{{item.id}}" bindtap="chooseFilter" hover-class="pressed">
-        <sb-icon name="{{item.icon}}" size="30" /><text class="option-text">{{item.name}}</text><sb-icon wx:if="{{item.id === (panelKind === 'type' ? type.id : status.id)}}" name="check" size="23" />
+    <view class="filter-tabs">
+      <button wx:for="{{filterTabs}}" wx:key="id" size="mini" class="sb-button filter-tab {{panelKind === item.id ? 'tab-current' : ''}}" data-kind="{{item.id}}" bindtap="switchFilter" aria-selected="{{panelKind === item.id}}" hover-class="pressed">
+        <text>{{item.name}}</text>
+        <view wx:if="{{(item.id === 'type' && draft.type !== 'all') || (item.id === 'status' && draft.status !== 'open') || (item.id === 'tag' && draft.tag !== 'all') || (item.id === 'date' && (draft.dateStart || draft.dateEnd))}}" class="tab-marker" />
       </button>
     </view>
-    <block wx:else>
-      <view wx:if="{{tags.length > 8}}" class="tag-search">
+    <view class="filter-frame">
+      <view wx:if="{{panelKind === 'tag' && (tags.length > 8 || tagQuery)}}" class="tag-search">
         <sb-icon name="search" size="30" /><input class="tag-input" placeholder="搜索标签" maxlength="32" value="{{tagQuery}}" bindinput="searchTags" />
       </view>
-      <scroll-view class="tag-options" scroll-y="{{true}}" style="height: {{(tagChoices.length > 6 ? 6 : tagChoices.length) * 46}}px">
-        <button wx:for="{{tagChoices}}" wx:key="id" size="mini" class="sb-button filter-option tag-option {{item.id === tag.id ? 'choice-selected' : ''}}" data-id="{{item.id}}" bindtap="chooseFilter" hover-class="pressed">
-          <sb-icon name="tag" size="29" /><text class="option-text">{{item.name}}</text><sb-icon wx:if="{{item.id === tag.id}}" name="check" size="24" />
-        </button>
+      <scroll-view class="filter-scroll" scroll-y="{{true}}">
+        <view wx:if="{{panelKind === 'type'}}" class="type-choices">
+          <button wx:for="{{typeOptions}}" wx:key="id" size="mini" class="sb-button filter-option {{item.id === draft.type ? 'choice-selected' : ''}}" data-id="{{item.id}}" bindtap="chooseFilter" aria-pressed="{{item.id === draft.type}}" hover-class="pressed">
+            <sb-icon name="{{item.icon}}" size="29" /><text class="option-text">{{item.name}}</text>
+          </button>
+        </view>
+        <view wx:elif="{{panelKind === 'status'}}" class="status-choices">
+          <button wx:for="{{statusOptions}}" wx:key="id" size="mini" class="sb-button filter-option {{item.id === draft.status ? 'choice-selected' : ''}}" data-id="{{item.id}}" bindtap="chooseFilter" aria-pressed="{{item.id === draft.status}}" hover-class="pressed">
+            <sb-icon name="{{item.icon}}" size="29" /><text class="option-text">{{item.name}}</text><sb-icon wx:if="{{item.id === draft.status}}" name="check" size="24" />
+          </button>
+        </view>
+        <block wx:elif="{{panelKind === 'tag'}}">
+          <view wx:if="{{tagsError}}" class="tag-message"><text>标签加载失败</text><button size="mini" class="sb-button inbox-retry" bindtap="refreshTags" hover-class="pressed">重试</button></view>
+          <view class="tag-choices">
+            <button wx:for="{{tagChoices}}" wx:key="id" size="mini" class="sb-button filter-option tag-option {{item.id === draft.tag ? 'choice-selected' : ''}}" data-id="{{item.id}}" bindtap="chooseFilter" aria-pressed="{{item.id === draft.tag}}" hover-class="pressed">
+              <sb-icon name="tag" size="29" /><text class="option-text">{{item.name}}</text><sb-icon wx:if="{{item.id === draft.tag}}" name="check" size="24" />
+            </button>
+          </view>
+          <view wx:if="{{tagsLoading}}" class="tag-message">加载标签中</view>
+          <view wx:elif="{{!tagsError && tagChoices.length === 1}}" class="tag-message">{{tags.length ? '没有匹配的标签' : '还没有标签'}}</view>
+        </block>
+        <view wx:else class="date-choices">
+          <view class="date-presets">
+            <button size="mini" class="sb-button date-preset {{!draft.dateStart && !draft.dateEnd ? 'choice-selected' : ''}}" data-preset="any" bindtap="setDatePreset" hover-class="pressed">不限</button>
+            <button size="mini" class="sb-button date-preset {{dateToday && draft.dateStart === dateToday && draft.dateEnd === dateToday ? 'choice-selected' : ''}}" data-preset="today" bindtap="setDatePreset" disabled="{{!dateToday}}" hover-class="pressed">今天</button>
+            <button size="mini" class="sb-button date-preset {{dateToday && draft.dateStart === weekStart && draft.dateEnd === dateToday ? 'choice-selected' : ''}}" data-preset="week" bindtap="setDatePreset" disabled="{{!dateToday}}" hover-class="pressed">近 7 天</button>
+          </view>
+          <view class="date-pickers">
+            <view class="date-row">
+              <picker class="date-picker" mode="date" value="{{draft.dateStart || dateToday}}" disabled="{{!dateToday}}" data-field="dateStart" bindchange="setDraftDate">
+                <view class="date-field"><text>开始日期</text><text class="date-value">{{draft.dateStart || '不限'}}</text><sb-icon name="chevron" size="22" /></view>
+              </picker>
+              <button wx:if="{{draft.dateStart}}" size="mini" class="sb-button date-clear" data-field="dateStart" aria-label="清除开始日期" bindtap="clearDraftDate" hover-class="pressed"><sb-icon name="close" size="24" /></button>
+            </view>
+            <view class="date-row">
+              <picker class="date-picker" mode="date" value="{{draft.dateEnd || dateToday}}" disabled="{{!dateToday}}" data-field="dateEnd" bindchange="setDraftDate">
+                <view class="date-field"><text>结束日期</text><text class="date-value">{{draft.dateEnd || '不限'}}</text><sb-icon name="chevron" size="22" /></view>
+              </picker>
+              <button wx:if="{{draft.dateEnd}}" size="mini" class="sb-button date-clear" data-field="dateEnd" aria-label="清除结束日期" bindtap="clearDraftDate" hover-class="pressed"><sb-icon name="close" size="24" /></button>
+            </view>
+          </view>
+          <view wx:if="{{!dateToday}}" class="tag-message">当前微信不支持所选时区</view>
+        </view>
       </scroll-view>
-      <view wx:if="{{tagsLoading}}" class="tag-message">加载标签中</view>
-      <view wx:elif="{{tagsError}}" class="tag-message"><text>标签加载失败</text><button size="mini" class="sb-button inbox-retry" bindtap="refreshTags" hover-class="pressed">重试</button></view>
-      <view wx:elif="{{!tags.length || tagChoices.length === 1}}" class="tag-message">{{tags.length ? '没有匹配的标签' : '还没有标签'}}</view>
-    </block>
+    </view>
+    <view class="filter-footer">
+      <button size="mini" class="sb-button draft-favorite {{draft.favorite ? 'choice-selected' : ''}}" bindtap="toggleDraftFavorite" aria-pressed="{{draft.favorite}}" hover-class="pressed"><sb-icon name="{{draft.favorite ? 'star-on' : 'star'}}" size="29" /><text>仅看收藏</text></button>
+      <button size="mini" class="sb-button reset-draft" bindtap="resetDraft" hover-class="pressed">重置</button>
+      <button size="mini" class="sb-button apply-filters" bindtap="applyFilters" hover-class="pressed">应用筛选</button>
+    </view>
   </view>
 </page-container>

@@ -3,6 +3,7 @@
   <view wx:elif="{{error}}" class="api-message">{{error}}<button size="mini" class="sb-button api-inline" bindtap="load" hover-class="pressed">重新加载</button></view>
   <text wx:elif="{{editingExisting && !loaded}}" class="api-message">加载中</text>
   <block wx:else>
+    <text wx:if="{{editingExisting && offlineCopy}}" class="offline-edit-label">离线编辑 · 保存后待同步</text>
     <input class="control" value="{{title}}" placeholder="标题（可选）" aria-label="标题" maxlength="200" disabled="{{busy || retry}}" bindinput="changeTitle" />
     <view class="sheet draft">
       <textarea class="draft-content" value="{{content}}" placeholder="输入内容…" aria-label="正文" maxlength="20000" disabled="{{busy || retry}}" bindinput="changeContent" />
@@ -14,6 +15,20 @@
     </view>
     <textarea class="control note" value="{{note}}" placeholder="备注（可选）" aria-label="备注" maxlength="4000" disabled="{{busy || retry}}" bindinput="changeNote" />
     <picker range="{{typeNames}}" value="{{typeIndex}}" disabled="{{busy || retry}}" bindchange="changeType"><view class="control edit-type"><text>类型</text><text>{{typeNames[typeIndex]}}</text></view></picker>
+    <view wx:if="{{editingExisting}}" class="sheet edit-fields">
+      <button size="mini" class="sb-button fields-toggle" bindtap="toggleFields" aria-expanded="{{fieldsOpen}}" hover-class="pressed">
+        <text>识别字段</text><sb-icon class="{{fieldsOpen ? 'fields-open' : ''}}" name="chevron" size="25" />
+      </button>
+      <block wx:if="{{fieldsOpen}}">
+        <view wx:for="{{recognitionRows}}" wx:key="key" class="edit-field">
+          <text class="edit-field-label">{{item.label}}</text>
+          <input class="edit-field-input" data-key="{{item.key}}" value="{{item.value}}" aria-label="{{item.label}}"
+            placeholder="{{item.manual ? '不显示' : '未识别'}}" maxlength="500" disabled="{{busy || retry}}" bindinput="changeField" />
+          <button wx:if="{{item.manual}}" size="mini" class="sb-button field-reset" data-key="{{item.key}}"
+            bindtap="resetField" disabled="{{busy || retry}}" hover-class="pressed" aria-label="恢复自动识别{{item.label}}">恢复自动</button>
+        </view>
+      </block>
+    </view>
     <view wx:if="{{tags.length}}" class="edit-tags">
       <button wx:for="{{tags}}" wx:key="id" size="mini" class="sb-button tag-choice {{item.selected ? 'on' : ''}}" disabled="{{busy || retry}}" data-id="{{item.id}}" bindtap="toggleTag" hover-class="pressed">{{item.name}}</button>
     </view>

@@ -54,7 +54,7 @@ function fixtureWx() {
     request(options) {
       const url = new URL(options.url);
       const request = { url, path: url.pathname, method: options.method,
-        authorization: options.header.Authorization, key: options.header['Idempotency-Key'], body: options.data ? JSON.parse(options.data) : undefined };
+        authorization: options.header.Authorization, key: options.header['Idempotency-Key'], version: options.header['X-Record-Version'], body: options.data ? JSON.parse(options.data) : undefined };
       ui.calls.push(request);
       const base = () => {
         if (request.path === '/api/v1/auth/wechat') {

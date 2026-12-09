@@ -25,5 +25,9 @@
     <text wx:if="{{error}}" class="account-error" role="alert">{{error}}</text>
     <button size="mini" class="sb-button api-primary account-submit" form-type="submit"
       disabled="{{working}}" loading="{{working}}" hover-class="pressed">{{signedIn ? '保存资料' : (recovery === 'retry' ? '重新登录' : '确认微信登录')}}</button>
+    <view class="account-documents" wx:if="{{!signedIn}}">
+      <navigator url="/pages/settings/document?kind=terms">用户协议</navigator>
+      <navigator url="/pages/settings/document?kind=privacy">隐私政策</navigator>
+    </view>
   </form>
 </view>

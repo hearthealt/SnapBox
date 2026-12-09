@@ -11,3 +11,12 @@
 .sb-button.tag-choice.on{background:#202022;color:#fff;}
 
 .edit-media-actions { display: flex; align-items: center; gap: 12rpx; }
+
+.edit-fields { padding: 0 22rpx; }
+.sb-button.fields-toggle { width: 100%; min-height: 46px; justify-content: space-between; color: #33363e; font-size: 28rpx; }
+.fields-open { transform: rotate(90deg); }
+.edit-field { display: flex; align-items: center; gap: 12rpx; min-height: 46px; border-top: 1rpx solid #eeeef0; }
+.edit-field-label { flex: none; width: 64rpx; color: #5d5f66; font-size: 26rpx; }
+.edit-field-input { flex: 1; min-width: 0; min-height: 44px; color: #242426; font-size: 27rpx; }
+.sb-button.field-reset { flex: none; width: auto; min-height: 44px; padding: 0 8rpx; color: #354b60; font-size: 24rpx; }
+.offline-edit-label { color: #626269; font-size: 12px; }

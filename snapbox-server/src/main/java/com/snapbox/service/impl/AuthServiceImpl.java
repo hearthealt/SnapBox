@@ -4,17 +4,20 @@ import com.snapbox.dto.AuthDtos;
 import com.snapbox.entity.UserAccount;
 import com.snapbox.exception.ApiProblem;
 import com.snapbox.integration.wechat.WechatCodeExchange;
+import com.snapbox.mapper.AccountRemovalMapper;
+import com.snapbox.mapper.AttachmentMapper;
 import com.snapbox.mapper.UserMapper;
 import com.snapbox.security.AuthScope;
 import com.snapbox.security.Sessions;
 import com.snapbox.service.AuthService;
-import java.io.InputStream;
-import java.io.IOException;
-import com.snapbox.mapper.AttachmentMapper;
 import com.snapbox.storage.LocalMediaStorage;
+import java.io.IOException;
+import java.io.InputStream;
 import java.time.Clock;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
+import java.time.ZoneId;
+import java.util.Set;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionDefinition;
@@ -22,17 +25,19 @@ import org.springframework.transaction.support.TransactionTemplate;
 
 @Service
 public class AuthServiceImpl implements AuthService {
+    private static final Set<String> ZONES = ZoneId.getAvailableZoneIds();
     private final WechatCodeExchange exchange;
     private final UserMapper users;
     private final Sessions sessions;
     private final Clock clock;
     private final AttachmentMapper media;
+    private final AccountRemovalMapper removal;
     private final LocalMediaStorage storage;
     private final TransactionTemplate accountTransaction;
 
     AuthServiceImpl(WechatCodeExchange exchange, UserMapper users, Sessions sessions, Clock clock,
-                    PlatformTransactionManager transactions, AttachmentMapper media, LocalMediaStorage storage) {
-        this.media=media; this.storage=storage;
+                    PlatformTransactionManager transactions, AttachmentMapper media, LocalMediaStorage storage, AccountRemovalMapper removal) {
+        this.media=media; this.storage=storage; this.removal=removal;
         this.exchange = exchange;
         this.users = users;
         this.sessions = sessions;
@@ -43,21 +48,45 @@ public class AuthServiceImpl implements AuthService {
 
     @Override
     public AuthDtos.Login login(AuthDtos.LoginRequest request) {
+        // 先在事务外请求微信，避免等待网络时占用数据库连接或锁。
+        var identity = verifyWechat(request);
+        return accountTransaction.execute(status -> {
+            users.upsertIdentity(identity.appId(), identity.openid(), now());
+            var scope = requireActive(users.activeByIdentity(identity.appId(), identity.openid()));
+            // 与账号锁同事务签发，注销不能插在建号与签发之间；提交后才返回令牌。
+            var issued = sessions.issue(scope.userId());
+            var user = new AuthDtos.Profile(Long.toString(scope.userId()), scope.nickname(), scope.zoneId(), null);
+            return new AuthDtos.Login(issued.token(), "Bearer", issued.expiresAt(), user);
+        });
+    }
+
+    private WechatCodeExchange.Identity verifyWechat(AuthDtos.LoginRequest request) {
         if (request.code() == null || !request.code().matches("[A-Za-z0-9_-]{1,128}")) {
             throw ApiProblem.badRequest("缺少有效的微信登录凭证");
         }
-        // 先在事务外请求微信，避免等待网络时占用数据库连接或锁。
-        WechatCodeExchange.Identity identity = exchange.exchange(request.code());
-        AuthScope scope = accountTransaction.execute(status -> {
-            LocalDateTime now = LocalDateTime.ofInstant(clock.instant(), ZoneOffset.UTC);
-            users.upsertIdentity(identity.appId(), identity.openid(), now);
-            return requireActive(users.activeByIdentity(identity.appId(), identity.openid()));
+        return exchange.exchange(request.code());
+    }
+
+    @Override
+    public AuthDtos.AccountDeletion deleteAccount(AuthScope scope, AuthDtos.LoginRequest proof) {
+        // 凭证仅用于确认当前微信身份，不走登录接口，更不能据此建号。
+        var identity = verifyWechat(proof);
+        long owner = scope.userId();
+        return accountTransaction.execute(status -> {
+            requireActive(users.lockActive(owner));
+            var verified = users.activeByIdentity(identity.appId(), identity.openid());
+            if (verified == null || verified.id() != owner) throw ApiProblem.invalidInput("当前微信身份与待注销账号不一致");
+            var previous = users.profile(owner);
+            var eligible = now().plusMinutes(2);
+            removal.queueAttachments(owner, eligible);
+            if (previous.avatarPath() != null) media.queue(previous.avatarPath(), eligible);
+            removal.deleteAttachments(owner);
+            removal.deleteRecords(owner);
+            removal.deleteTags(owner);
+            removal.deleteReceipts(owner);
+            if (removal.deleteAccount(owner) != 1) throw ApiProblem.unauthorized();
+            return new AuthDtos.AccountDeletion(true);
         });
-        // 账号事务提交后才签发令牌；数据库回滚时不产生可用会话。
-        Sessions.Issued issued = sessions.issue(scope.userId());
-        // 登录响应提供基础资料，头像由随后带 Bearer 的资料请求读取。
-        var user = new AuthDtos.Profile(Long.toString(scope.userId()), scope.nickname(), scope.zoneId(), null);
-        return new AuthDtos.Login(issued.token(), "Bearer", issued.expiresAt(), user);
     }
 
     @Override
@@ -74,12 +103,13 @@ public class AuthServiceImpl implements AuthService {
     }
 
     @Override
-    public AuthDtos.Profile updateProfile(AuthScope scope, String nickname, InputStream avatar) {
+    public AuthDtos.Profile updateProfile(AuthScope scope, String nickname, String zoneId, InputStream avatar) {
         // 在事务外限制并处理头像；账号范围由鉴权生成，不接收客户端指定的 ID。
         String name = ProfileDraft.nickname(nickname);
+        if (zoneId != null && (zoneId.length() > 64 || !ZONES.contains(zoneId))) throw ApiProblem.invalidInput("时区无效");
         byte[] jpeg = ProfileDraft.avatar(avatar);
-        if (name == null && jpeg == null) throw ApiProblem.badRequest("没有要更新的资料");
-        var now=LocalDateTime.ofInstant(clock.instant(),ZoneOffset.UTC);
+        if (name == null && jpeg == null && zoneId == null) throw ApiProblem.badRequest("没有要更新的资料");
+        var now=now();
         String next=jpeg==null?null:storage.key("avatars","jpg",clock.instant());
         if (next!=null) {
             // 失败或进程中断时，未提交的新头像由清理队列回收。
@@ -90,7 +120,7 @@ public class AuthServiceImpl implements AuthService {
         return accountTransaction.execute(status -> {
             requireActive(users.lockActive(scope.userId()));
             var previous=users.profile(scope.userId());
-            users.updateProfile(scope.userId(),name,next,now);
+            users.updateProfile(scope.userId(),name,next,zoneId,now);
             if (next!=null) {
                 media.unqueue(next);
                 if (previous.avatarPath()!=null) media.queue(previous.avatarPath(),now.plusMinutes(2));
@@ -111,6 +141,8 @@ public class AuthServiceImpl implements AuthService {
         sessions.revoke(token);
         return new AuthDtos.Logout(true);
     }
+
+    private LocalDateTime now() { return LocalDateTime.ofInstant(clock.instant(), ZoneOffset.UTC); }
 
     private static AuthScope requireActive(UserAccount account) {
         if (account == null) throw ApiProblem.unauthorized();

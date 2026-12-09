@@ -1,0 +1,6 @@
+<view class="subscreen policy">
+  <view wx:for="{{sections}}" wx:key="title" class="policy-section">
+    <text class="policy-title">{{item.title}}</text>
+    <text class="policy-body" user-select="true">{{item.body}}</text>
+  </view>
+</view>

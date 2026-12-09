@@ -1,3 +1,5 @@
+import { shiftDay, supportsZone, wallClock } from './calendar';
+
 export type ContentType = 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7;
 export type RecordStatus = 0 | 1 | 2;
 
@@ -37,33 +39,17 @@ export function localId(prefix: string): string {
 }
 
 export function pad(value: number): string { return String(value).padStart(2, '0'); }
-export function dateKey(value: Date): string {
-  return `${value.getFullYear()}-${pad(value.getMonth() + 1)}-${pad(value.getDate())}`;
-}
-export function timeKey(value: Date): string { return `${pad(value.getHours())}:${pad(value.getMinutes())}`; }
-export function dateAt(base: Date, offset: number, hour = 9, minute = 0): Date {
-  const value = new Date(base);
-  value.setDate(value.getDate() + offset);
-  value.setHours(hour, minute, 0, 0);
-  return value;
-}
 
-export function localInstant(date: string, time: string): Date | undefined {
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !/^\d{2}:\d{2}$/.test(time)) return;
-  const d = new Date(`${date}T${time}:00`);
-  if (!Number.isFinite(d.getTime()) || dateKey(d) !== date || timeKey(d) !== time) return;
-  return d;
+export function shortDate(iso: string, zone?: string): string {
+  const date = new Date(iso);
+  return (wallClock(date, zone) ?? wallClock(date))?.day.slice(5) ?? '';
 }
-
-export function shortDate(iso: string): string {
-  const value = new Date(iso);
-  return `${pad(value.getMonth() + 1)}-${pad(value.getDate())}`;
-}
-export function friendlyTime(iso: string, now = new Date()): string {
-  const value = new Date(iso);
-  const day = dateKey(value);
-  const prefix = day === dateKey(now) ? '今天'
-    : day === dateKey(dateAt(now, -1)) ? '昨天'
-      : day === dateKey(dateAt(now, 1)) ? '明天' : shortDate(iso);
-  return `${prefix} ${timeKey(value)}`;
+export function friendlyTime(iso: string, now = new Date(), zone?: string): string {
+  const active = zone && supportsZone(zone) ? zone : undefined;
+  const value = wallClock(new Date(iso),active), today = wallClock(now,active)?.day;
+  if (!value || !today) return '';
+  const { day, time } = value;
+  const prefix = day === today ? '今天' : day === shiftDay(today,-1) ? '昨天'
+    : day === shiftDay(today,1) ? '明天' : day.slice(5);
+  return `${prefix} ${time}`;
 }

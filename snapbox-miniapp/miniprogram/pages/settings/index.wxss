@@ -1,1 +1,6 @@
 @import "../../styles/manage.wxss";
+
+.manage-panel + .manage-panel { margin-top: 14rpx; }
+.settings-picker { display: flex; align-items: center; gap: 12rpx; min-height: 48px; padding: 0 24rpx; font-size: 28rpx; }
+.zone-value { max-width: 65%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #626269; font-size: 26rpx; }
+.offline-progress { display: block; padding: 0 24rpx 10rpx; color: #626269; font-size: 13px; }

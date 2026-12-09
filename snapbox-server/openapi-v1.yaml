@@ -68,6 +68,27 @@ paths:
       responses:
         '200': {$ref: '#/components/responses/Logout'}
         default: {$ref: '#/components/responses/ApiFailure'}
+  /api/v1/user/deletion:
+    post:
+      tags: [登录与资料]
+      operationId: deleteMyAccount
+      summary: 注销当前账号并撤销所有会话
+      description: 必须带本人会话及新的微信 code。事务删除记录、未发送提醒、标签、资料和会话，媒体文件进入可重试清理队列。重新登录不会恢复已注销的数据。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [code]
+              additionalProperties: false
+              properties:
+                code: {type: string, pattern: '^[A-Za-z0-9_-]{1,128}$'}
+      responses:
+        '200': {$ref: '#/components/responses/AccountDeletion'}
+        '401': {$ref: '#/components/responses/ApiFailure'}
+        '422': {$ref: '#/components/responses/ApiFailure'}
+        default: {$ref: '#/components/responses/ApiFailure'}
   /api/v1/user/profile:
     get:
       tags: [登录与资料]
@@ -79,17 +100,20 @@ paths:
     post:
       tags: [登录与资料]
       operationId: updateMyProfile
-      summary: 修改昵称或上传头像
+      summary: 修改昵称、时区或上传头像
       requestBody:
         required: true
         content:
           application/json:
             schema:
               type: object
-              required: [nickname]
+              anyOf:
+                - required: [nickname]
+                - required: [zoneId]
               additionalProperties: false
               properties:
                 nickname: {$ref: '#/components/schemas/Nickname'}
+                zoneId: {type: string, maxLength: 64, example: Asia/Shanghai, description: 账号时区标识，已设置提醒的绝对时间不变}
           multipart/form-data:
             schema:
               type: object
@@ -97,6 +121,7 @@ paths:
               properties:
                 avatar: {type: string, format: binary, description: 'JPG 或 PNG，最多 2 MiB，服务端转为 160×160 JPEG'}
                 nickname: {$ref: '#/components/schemas/Nickname'}
+                zoneId: {type: string, maxLength: 64, example: Asia/Shanghai, description: 账号时区标识，已设置提醒的绝对时间不变}
       responses:
         '200': {$ref: '#/components/responses/Profile'}
         '413': {$ref: '#/components/responses/ApiFailure'}
@@ -180,6 +205,87 @@ paths:
         - {$ref: '#/components/parameters/EndAt'}
       responses:
         '200': {$ref: '#/components/responses/Records'}
+        default: {$ref: '#/components/responses/ApiFailure'}
+  /api/v1/records/batch:
+    post:
+      tags: [收纳]
+      operationId: batchRecords
+      summary: 批量归档或移入回收站
+      description: 先检查当前账号下的每条记录及版本；任一项失效则整批不变。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [action, records]
+              additionalProperties: false
+              properties:
+                action: {type: string, enum: [archive, trash]}
+                records:
+                  type: array
+                  minItems: 1
+                  maxItems: 50
+                  items:
+                    type: object
+                    required: [id, version]
+                    additionalProperties: false
+                    properties:
+                      id: {$ref: '#/components/schemas/Id'}
+                      version: {type: integer, minimum: 1}
+      responses:
+        '200':
+          description: 已变更的记录数（已归档项不重复更新）
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Success'
+                  - properties:
+                      data:
+                        type: object
+                        required: [updated]
+                        properties:
+                          updated: {type: integer, minimum: 0, maximum: 50}
+        default: {$ref: '#/components/responses/ApiFailure'}
+  /api/v1/records/duplicates:
+    post:
+      tags: [收纳]
+      operationId: checkRecordDuplicates
+      summary: 检查本人可访问的重复收纳，不写入记录
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                content: {type: string, maxLength: 10000}
+                attachmentIds:
+                  type: array
+                  maxItems: 10
+                  description: 纯媒体时比较本人未过期的暂存附件，按原顺序比较。
+                  items: {$ref: '#/components/schemas/Id'}
+      responses:
+        '200':
+          description: 最多五条匹配，不包含回收站或其他账号记录
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Success'
+                  - properties:
+                      data:
+                        type: array
+                        maxItems: 5
+                        items:
+                          type: object
+                          required: [id, title, status]
+                          properties:
+                            id: {$ref: '#/components/schemas/Id'}
+                            title: {type: string}
+                            status: {type: integer, enum: [0, 1, 2]}
         default: {$ref: '#/components/responses/ApiFailure'}
   /api/v1/records/{id}:
     parameters: &idParams
@@ -269,8 +375,9 @@ paths:
               required: [remindAt]
               additionalProperties: false
               properties:
-                remindAt: {type: string, format: date-time, description: 未来五年内的提醒时刻}
-                wechatTemplateId: {type: string, description: 仅在对详情返回的模板授权成功后提交}
+                remindAt: {type: string, format: date-time, description: 未来五年内的首次提醒时刻}
+                repeat: {type: string, enum: [once, daily, weekly, monthly], default: once}
+                wechatTemplateId: {type: string, description: 仅在对详情返回的模板授权成功后提交；循环也只为首次入队}
       responses: *detailWriteResponses
     delete:
       tags: [提醒]
@@ -517,6 +624,51 @@ paths:
         '202': {$ref: '#/components/responses/Accepted'}
         '409': {$ref: '#/components/responses/ApiFailure'}
         default: {$ref: '#/components/responses/ApiFailure'}
+  /api/v1/backup:
+    get:
+      operationId: downloadBackup
+      summary: 导出本人收纳为可恢复的 ZIP 备份（包含原件）
+      responses:
+        '200':
+          description: 私有备份文件
+          headers:
+            Content-Disposition: {schema: {type: string, example: 'attachment; filename=snapbox-backup.zip'}}
+          content:
+            application/zip:
+              schema: {type: string, format: binary}
+        default: {$ref: '#/components/responses/ApiFailure'}
+  /api/v1/backup/restore:
+    post:
+      operationId: restoreBackup
+      summary: 恢复 ZIP 到当前账号，不覆盖现有记录，同一文件不会重复恢复
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [file]
+              properties:
+                file: {type: string, format: binary}
+      responses:
+        '200':
+          description: 已恢复或同一文件已恢复
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Success'
+                  - type: object
+                    properties:
+                      data:
+                        type: object
+                        required: [records, attachments, tagsAdded, duplicate]
+                        properties:
+                          records: {type: integer, minimum: 0}
+                          attachments: {type: integer, minimum: 0}
+                          tagsAdded: {type: integer, minimum: 0}
+                          duplicate: {type: boolean}
+        default: {$ref: '#/components/responses/ApiFailure'}
   /api/v1/export:
     get:
       tags: [导出]
@@ -634,6 +786,20 @@ components:
                       tokenType: {type: string, enum: [Bearer]}
                       expiresAt: {type: string, format: date-time}
                       user: {$ref: '#/components/schemas/Profile'}
+    AccountDeletion:
+      description: 已注销，所有旧会话失效，媒体清理已入队
+      content:
+        application/json:
+          schema:
+            allOf:
+              - $ref: '#/components/schemas/Success'
+              - type: object
+                properties:
+                  data:
+                    type: object
+                    required: [deleted]
+                    properties:
+                      deleted: {type: boolean, enum: [true]}
     Logout:
       description: 当前会话已撤销
       content:
@@ -762,7 +928,10 @@ components:
         contentType: {$ref: '#/components/schemas/ContentType'}
         tagIds: {type: array, uniqueItems: true, maxItems: 12, items: {$ref: '#/components/schemas/Id'}}
         attachmentIds: {type: array, uniqueItems: true, maxItems: 10, items: {$ref: '#/components/schemas/Id'}}
-        recognitionOverride: {$ref: '#/components/schemas/Recognition'}
+        recognitionOverride:
+          allOf:
+            - $ref: '#/components/schemas/Recognition'
+          description: 编辑时省略则保留旧修正；传完整修正对象（空对象恢复自动，单字段空字符串隐藏识别结果）。
     CreatedRecord:
       type: object
       required: [id, title, contentType, status, version, createdAt]
@@ -782,7 +951,9 @@ components:
             favorite: {type: boolean}
             excerpt: {type: string, maxLength: 120}
             attachmentCount: {type: integer, minimum: 0}
-            remindAt: {type: string, format: date-time, nullable: true}
+            remindAt: {type: string, format: date-time, nullable: true, description: 单次提醒时刻或循环下一次时刻}
+            reminderRepeat: {type: string, enum: [once, daily, weekly, monthly, null], nullable: true}
+            lastRemindedAt: {type: string, format: date-time, nullable: true, description: 循环最近一次到点时刻，无历史时为空}
     RecordSummary:
       allOf:
         - {$ref: '#/components/schemas/RecordSummaryFields'}
@@ -805,6 +976,8 @@ components:
             attachmentIds: {type: array, items: {$ref: '#/components/schemas/Id'}}
             updatedAt: {type: string, format: date-time}
             attachments: {type: array, items: {$ref: '#/components/schemas/Attachment'}}
+            reminderFirstAt: {type: string, format: date-time, nullable: true, description: 循环的首次时刻，也是可选微信投递的唯一时刻}
+            reminderZone: {type: string, nullable: true, description: 循环创建时固定的账号 IANA 时区}
             wechatReminderTemplateId: {type: string, nullable: true, description: 当前账号可使用的微信模板，未启用时为空}
             wechatReminderStatus:
               type: string

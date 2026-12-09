@@ -14,9 +14,12 @@
     <picker class="time-picker" mode="time" value="{{time}}" bindchange="setTime" disabled="{{busy}}">
       <view class="field"><text class="field-name">时间</text><text class="field-value">{{time}}</text><sb-icon class="field-arrow" name="chevron" size="23" /></view>
     </picker>
+    <picker class="time-picker" range="{{repeatLabels}}" value="{{repeatIndex}}" bindchange="setRepeat" disabled="{{busy}}">
+      <view class="field"><text class="field-name">重复</text><text class="field-value">{{repeatLabels[repeatIndex]}}</text><sb-icon class="field-arrow" name="chevron" size="23" /></view>
+    </picker>
     <view wx:if="{{wechatAvailable}}" class="field wechat-field">
-      <text class="field-name">微信通知</text>
-      <switch class="wechat-switch" color="#354b60" checked="{{wechat}}" disabled="{{busy}}" aria-label="微信通知" bindchange="setWechat" />
+      <text class="field-name">{{repeatIndex ? '仅首次微信通知' : '微信通知'}}</text>
+      <switch class="wechat-switch" color="#354b60" checked="{{wechat}}" disabled="{{busy}}" aria-label="{{repeatIndex ? '仅首次微信通知' : '微信通知'}}" bindchange="setWechat" />
     </view>
   </view>
   <view class="form-actions">

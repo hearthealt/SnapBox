@@ -6,6 +6,7 @@ import com.fasterxml.jackson.databind.cfg.CoercionAction;
 import com.fasterxml.jackson.databind.cfg.CoercionInputShape;
 import com.fasterxml.jackson.databind.type.LogicalType;
 import com.snapbox.common.ApiResponse;
+import com.snapbox.service.BackupService;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
@@ -56,7 +57,7 @@ class ApiWebConfiguration {
                 response.setHeader(HttpHeaders.CACHE_CONTROL, "no-store");
                 // 让同一请求中的微信换码日志可用 requestId 查找，结束后清理线程上的编号。
                 try (var ignored = MDC.putCloseable(ApiResponse.REQUEST_ID, requestId)) {
-                    // 只为本人头像 multipart 请求放宽大小限制；其他 JSON 仍用原上限。
+                    // 大文件仅用于媒体和备份，JSON 保留原上限。
                     String type = request.getContentType();
                     boolean avatarUpload = "POST".equals(request.getMethod())
                         && request.getRequestURI().equals(request.getContextPath() + "/api/v1/user/profile")
@@ -64,7 +65,10 @@ class ApiWebConfiguration {
                     boolean attachmentUpload = "POST".equals(request.getMethod())
                         && request.getRequestURI().equals(request.getContextPath()+"/api/v1/attachments/upload")
                         && type != null && type.split(";",2)[0].strip().equalsIgnoreCase(MediaType.MULTIPART_FORM_DATA_VALUE);
-                    long limit = avatarUpload ? MAX_AVATAR_REQUEST_BYTES : attachmentUpload ? (10*1024L+32)*1024 : MAX_BODY_BYTES;
+                    boolean backupUpload = "POST".equals(request.getMethod())
+                        && request.getRequestURI().equals(request.getContextPath()+"/api/v1/backup/restore")
+                        && type != null && type.split(";",2)[0].strip().equalsIgnoreCase(MediaType.MULTIPART_FORM_DATA_VALUE);
+                    long limit = backupUpload ? BackupService.MAX_BYTES+1024*1024 : avatarUpload ? MAX_AVATAR_REQUEST_BYTES : attachmentUpload ? (10*1024L+32)*1024 : MAX_BODY_BYTES;
                     if (request.getContentLengthLong() > limit) {
                         response.setStatus(413);
                         response.setContentType(MediaType.APPLICATION_JSON_VALUE);

@@ -77,7 +77,8 @@ public class RecordServiceImpl implements RecordService {
         var rows=records.page(owner,after==null?null:after.time(),after==null?0:after.id(),limit+1,filter);
         var page=rows.subList(0,Math.min(rows.size(),limit));
         var last=rows.size()>limit?page.getLast():null;
-        return new Page(page.stream().map(RecordServiceImpl::summary).toList(),
+        var snapshot=clock.instant();
+        return new Page(page.stream().map(row->summary(row,snapshot)).toList(),
             last==null?null:cursors.next(owner,last.createdAt(),last.id(),domain));
     }
 
@@ -119,17 +120,67 @@ public class RecordServiceImpl implements RecordService {
     }
 
     @Override @Transactional
-    public Detail reminder(AuthScope scope,long id,int version,Instant at,String wechatTemplateId) {
+    public BatchResult batch(AuthScope scope,BatchChange input) {
+        boolean archive="archive".equals(input.action());
+        var requested=input.records();
+        if ((!archive && !"trash".equals(input.action())) || requested==null || requested.isEmpty() || requested.size()>50
+            || requested.stream().anyMatch(item-> item==null || item.version()==null || item.version()<1)) {
+            throw ApiProblem.badRequest("请选择 1 至 50 条记录及批量操作");
+        }
+        var ids=RecordDraft.ids(requested.stream().map(BatchTarget::id).toList(),50,"记录");
+        var versions=new TreeMap<Long,Integer>();
+        for (int i=0;i<ids.size();i++) versions.put(ids.get(i),requested.get(i).version());
         long owner=scope.userId();
-        var row=versioned(owner,id,version,false);
+        lockAccount(owner);
+        // 先验证同一账号的全部版本再改动，任一记录失效时整批不生效。
+        var selected=new ArrayList<RecordRow>(versions.size());
+        versions.forEach((id,version)->selected.add(requireVersion(owner,id,version,false)));
+        var now=now();
+        int updated=0;
+        for (var row : selected) {
+            if (archive && row.status()==2) continue;
+            if (archive) records.status(owner,row.id(),2,now);
+            else records.trash(owner,row.id(),now,now.plusDays(30));
+            deliveries.remove(owner,row.id());
+            updated++;
+        }
+        return new BatchResult(updated);
+    }
+
+    @Override @Transactional(readOnly=true)
+    public List<Duplicate> duplicates(AuthScope scope,DuplicateCheck input) {
+        String text=RecordDraft.text(input.content(),10_000,"正文");
+        long owner=scope.userId();
+        if (text.codePoints().anyMatch(cp->!Character.isWhitespace(cp) && !Character.isSpaceChar(cp))) {
+            return records.sameText(owner,text);
+        }
+        var ids=RecordDraft.ids(input.attachmentIds(),10,"附件");
+        if (ids.isEmpty()) return List.of();
+        var now=now();
+        var files=new ArrayList<AttachmentRow>(ids.size());
+        for (long id : ids) {
+            var staged=media.staged(owner,id,now);
+            if (staged==null) throw ApiProblem.notFound();
+            files.add(staged);
+        }
+        return records.sameMedia(owner,files,files.size());
+    }
+
+    @Override @Transactional
+    public Detail reminder(AuthScope scope,long id,int version,Instant at,String wechatTemplateId,String requestedRepeat) {
+        long owner=scope.userId();
+        var account=lockAccount(owner);
+        var row=requireVersion(owner,id,version,false);
+        String repeat=at==null?"once":ReminderRecurrence.repeat(requestedRepeat);
+        String zone="once".equals(repeat)?null:ReminderRecurrence.zone(account.zoneId()).getId();
         var now=now();
         if (at!=null) at=at.truncatedTo(ChronoUnit.MILLIS);
         if (at!=null && (row.status()!=0 || !at.isAfter(instant(now)) || at.isAfter(instant(now.plusYears(5))))) {
             throw ApiProblem.invalidInput("待处理记录的提醒时间须在未来五年内");
         }
         var due=at==null?null:LocalDateTime.ofInstant(at,ZoneOffset.UTC);
-        // 时间与投递版本一起提交；没同意或模板已失效时，只保存站内提醒。
-        records.remind(owner,id,due,now);
+        // 微信投递只对应这次显式订阅的首次提醒，不因站内循环而重新入队。
+        records.remind(owner,id,due,repeat,zone,now);
         deliveries.remove(owner,id);
         String configured=reminders.templateFor(scope.appId());
         if (due!=null && configured!=null && configured.equals(wechatTemplateId)) {
@@ -177,7 +228,11 @@ public class RecordServiceImpl implements RecordService {
     }
 
     @Override
-    public List<Summary> reminders(AuthScope scope) { return records.reminders(scope.userId()).stream().map(RecordServiceImpl::summary).toList(); }
+    public List<Summary> reminders(AuthScope scope) {
+        var snapshot=clock.instant();
+        return records.reminders(scope.userId()).stream().map(row->summary(row,snapshot))
+            .sorted(Comparator.comparing(Summary::remindAt).thenComparing(Summary::id)).toList();
+    }
 
     @Override
     public List<Tag> tags(AuthScope scope) { return tags.list(scope.userId()).stream().map(RecordServiceImpl::tag).toList(); }
@@ -228,6 +283,9 @@ public class RecordServiceImpl implements RecordService {
 
     private RecordRow versioned(long owner,long id,int version,boolean deleted) {
         lockAccount(owner);
+        return requireVersion(owner,id,version,deleted);
+    }
+    private RecordRow requireVersion(long owner,long id,int version,boolean deleted) {
         var row=records.lock(owner,id);
         if (row==null || row.purgeRequestedAt()!=null || deleted!=(row.deletedAt()!=null)
             || deleted && (row.purgeAfter()==null || !row.purgeAfter().isAfter(now()))) throw ApiProblem.notFound();
@@ -257,10 +315,13 @@ public class RecordServiceImpl implements RecordService {
         var files=attachments.forRecord(owner,r.id());
         String content=text(r.content());
         var deliveryStatus=r.remindAt()==null?null:deliveries.status(owner,r.id(),r.remindAt());
+        var first=instant(r.remindAt());
+        var slots=ReminderRecurrence.slots(first,r.reminderRepeat(),r.reminderZone(),clock.instant());
         return new Detail(Long.toString(r.id()),r.title(),r.contentType(),r.status(),r.favorite(),RecordDraft.firstCodePoints(content.strip(),120),
             files.size(),r.version(),instant(r.createdAt()),content,text(r.note()),r.zoneId(),jsonNode(r.recognized()),jsonNode(r.overrideJson()),
-            strings(tags.ids(owner,r.id())),files.stream().map(a->a.id()).toList(),instant(r.updatedAt()),instant(r.remindAt()),files,
-            r.status()==0?reminders.templateFor(scope.appId()):null,deliveryStatus);
+            strings(tags.ids(owner,r.id())),files.stream().map(a->a.id()).toList(),instant(r.updatedAt()),slots.next(),files,
+            r.status()==0?reminders.templateFor(scope.appId()):null,deliveryStatus,
+            first==null?null:r.reminderRepeat(),r.reminderZone(),"once".equals(r.reminderRepeat())?null:first,slots.last());
     }
     private void linkTags(long owner,long record,List<Long> ids) {
         for (long id : ids) if (tags.byId(owner,id)==null) throw ApiProblem.notFound();
@@ -268,9 +329,11 @@ public class RecordServiceImpl implements RecordService {
         for (long id : ids) tags.link(owner,record,id);
     }
     private static List<String> strings(List<Long> ids) { return ids.stream().map(id->Long.toString(id)).toList(); }
-    private static Summary summary(RecordSummaryRow r) {
+    private static Summary summary(RecordSummaryRow r,Instant now) {
+        var slots=ReminderRecurrence.slots(instant(r.remindAt()),r.reminderRepeat(),r.reminderZone(),now);
         return new Summary(Long.toString(r.id()),r.title(),r.contentType(),r.status(),r.favorite(),r.excerpt(),r.attachmentCount(),
-            r.version(),instant(r.createdAt()),r.coverId()==null?null:AttachmentServiceImpl.path(r.coverId(),true),instant(r.remindAt()));
+            r.version(),instant(r.createdAt()),r.coverId()==null?null:AttachmentServiceImpl.path(r.coverId(),true),
+            slots.next(),r.remindAt()==null?null:r.reminderRepeat(),slots.last());
     }
     private static Created created(RecordRow r) { return new Created(Long.toString(r.id()),r.title(),r.contentType(),r.status(),r.version(),instant(r.createdAt())); }
     private static Tag tag(TagMapper.TagRow r) { return new Tag(Long.toString(r.id()),r.name()); }

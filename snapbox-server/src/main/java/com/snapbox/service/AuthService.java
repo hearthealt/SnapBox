@@ -13,9 +13,11 @@ public interface AuthService {
 
     AuthDtos.Profile profile(AuthScope scope);
 
-    AuthDtos.Profile updateProfile(AuthScope scope, String nickname, InputStream avatar);
+    AuthDtos.Profile updateProfile(AuthScope scope, String nickname, String zoneId, InputStream avatar);
 
     java.nio.file.Path avatar(AuthScope scope);
 
     AuthDtos.Logout logout(String token);
+
+    AuthDtos.AccountDeletion deleteAccount(AuthScope scope, AuthDtos.LoginRequest proof);
 }

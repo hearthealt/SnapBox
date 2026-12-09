@@ -18,9 +18,9 @@ spring:
     active: ${SNAPBOX_PROFILE:}
   servlet:
     multipart:
-      # 附件最多 10 MiB；头像仍由入口与业务校验限制为 2 MiB。
-      max-file-size: 10MB
-      max-request-size: 10272KB
+      # 仅备份恢复入口允许大文件；普通附件仍由请求过滤器和业务层限制。
+      max-file-size: 768MB
+      max-request-size: 769MB
       resolve-lazily: true
   task:
     scheduling:
@@ -61,7 +61,8 @@ snapbox:
     app-id: ${SNAPBOX_WECHAT_APP_ID:}
     app-secret: ${SNAPBOX_WECHAT_APP_SECRET:}
   media-recognition:
-    ocr-executable: ${SNAPBOX_OCR_EXECUTABLE:recognition-runtime/windows-x64/tesseract/tesseract.exe}
+    cache-directory: ${SNAPBOX_RECOGNITION_CACHE_DIR:.snapbox-recognition}
+    ocr-executable: ${SNAPBOX_OCR_EXECUTABLE:}
     ffmpeg-executable: ${SNAPBOX_FFMPEG_EXECUTABLE:}
     whisper-executable: ${SNAPBOX_WHISPER_EXECUTABLE:}
     whisper-model: ${SNAPBOX_WHISPER_MODEL:}

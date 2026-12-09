@@ -2,6 +2,7 @@
 <view class="screen detail-page {{authenticated && record ? 'has-action-bar' : ''}}">
   <button wx:if="{{!authenticated}}" size="mini" class="sb-button api-primary" bindtap="login" hover-class="pressed">去登录</button>
   <block wx:elif="{{record}}">
+    <text wx:if="{{pendingAction || offlineCopy}}" class="offline-notice">{{pendingAction || '离线副本'}}</text>
     <view class="sheet record-sheet">
       <view class="record-content">
         <text class="detail-title">{{record.title}}</text>
@@ -11,7 +12,7 @@
         </view>
         <text wx:if="{{record.content}}" class="body-text" user-select="true">{{record.content}}</text>
         <view wx:if="{{files.length}}" class="detail-attachments">
-          <attachment-strip items="{{files}}" layout="{{record.attachmentLayout}}" bind:open="openMedia" />
+          <attachment-strip items="{{files}}" layout="{{record.attachmentLayout}}" bind:open="openMedia" album="{{true}}" saving="{{albumSaving}}" bind:savephoto="savePhoto" />
           <view class="attachment-text" wx:if="{{textRows.length || textError}}">
             <view wx:for="{{textRows}}" wx:key="attachmentId" class="attachment-text-item">
               <view class="attachment-text-line">
@@ -38,13 +39,13 @@
           <text class="row-label">{{item.label}}</text><text class="ellipsis-text recognized-value">{{item.value}}</text><sb-icon name="copy" size="25" />
         </button>
       </view>
-      <view wx:if="{{record.status === 0}}" class="detail-reminder">
-        <button size="mini" class="sb-button reminder-row {{record.reminderLabel ? 'reminder-set' : ''}}" bindtap="openReminder" disabled="{{working || loading}}" hover-class="pressed"
+      <view wx:if="{{record.status === 0 && (!offlineCopy || record.remindAt)}}" class="detail-reminder">
+        <button size="mini" class="sb-button reminder-row {{record.reminderLabel ? 'reminder-set' : ''}}" bindtap="openReminder" disabled="{{working || loading || offlineCopy || !!pendingAction}}" hover-class="pressed"
           aria-label="{{record.reminderLabel ? '修改站内提醒，' + record.reminderLabel + (record.wechatLabel ? '，' + record.wechatLabel : '') : '设置提醒'}}">
           <view class="reminder-icon"><sb-icon name="{{record.reminderLabel ? 'bell-warm' : 'bell'}}" size="32" /></view>
           <view class="reminder-main">
             <text class="reminder-time">{{record.reminderLabel || '设置提醒'}}</text>
-            <text wx:if="{{record.reminderLabel}}" class="reminder-source">站内提醒</text>
+            <text wx:if="{{record.reminderLabel}}" class="reminder-source">站内提醒{{record.reminderRepeat === 'daily' ? ' · 每天' : (record.reminderRepeat === 'weekly' ? ' · 每周' : (record.reminderRepeat === 'monthly' ? ' · 每月' : ''))}}</text>
           </view>
           <text wx:if="{{record.wechatLabel}}" class="reminder-delivery delivery-{{record.wechatReminderStatus}}">{{record.wechatLabel}}</text>
           <sb-icon class="reminder-chevron" name="chevron" size="24" />
@@ -54,14 +55,14 @@
     <view class="action-bar">
       <button wx:if="{{record.content || record.note}}" size="mini" class="sb-button detail-action" bindtap="copyEntry" hover-class="pressed"><sb-icon name="copy" size="36" /><text>复制</text></button>
       <button wx:if="{{record.content || record.note}}" size="mini" class="sb-button detail-action" bindtap="share" hover-class="pressed"><sb-icon name="share" size="36" /><text>分享</text></button>
-      <button size="mini" class="sb-button detail-action {{record.favorite ? 'detail-saved' : ''}}" bindtap="favorite" disabled="{{working || loading}}" hover-class="pressed"><sb-icon name="{{record.favorite ? 'star-on' : 'star'}}" size="36" /><text>{{record.favorite ? '已收藏' : '收藏'}}</text></button>
-      <button size="mini" class="sb-button detail-action" bindtap="edit" disabled="{{working || loading}}" hover-class="pressed"><sb-icon name="edit" size="36" /><text>编辑</text></button>
-      <button size="mini" class="sb-button detail-action" bindtap="menu" disabled="{{working || loading}}" hover-class="pressed" aria-label="更多操作"><sb-icon name="ellipsis" size="36" /><text>更多</text></button>
+      <button size="mini" class="sb-button detail-action {{record.favorite ? 'detail-saved' : ''}}" bindtap="favorite" disabled="{{working || loading || offlineCopy || !!pendingAction}}" hover-class="pressed"><sb-icon name="{{record.favorite ? 'star-on' : 'star'}}" size="36" /><text>{{record.favorite ? '已收藏' : '收藏'}}</text></button>
+      <button size="mini" class="sb-button detail-action" bindtap="edit" disabled="{{working || loading || !!pendingAction}}" hover-class="pressed"><sb-icon name="edit" size="36" /><text>编辑</text></button>
+      <button size="mini" class="sb-button detail-action" bindtap="menu" disabled="{{working || loading || !!pendingAction}}" hover-class="pressed" aria-label="更多操作"><sb-icon name="ellipsis" size="36" /><text>更多</text></button>
     </view>
   </block>
   <view wx:elif="{{loading}}" class="api-message">加载中</view>
   <view wx:elif="{{error}}" class="api-message">{{error}}<button wx:if="{{retry}}" size="mini" class="sb-button api-inline" bindtap="refresh" hover-class="pressed">重新加载</button></view>
 </view>
 <page-container show="{{reminderForm}}" position="bottom" round="{{true}}" duration="{{200}}" overlay-style="background: rgba(22, 23, 27, .38);" bind:clickoverlay="closeReminder" bind:afterleave="finishReminderClose">
-  <reminder-form wx:if="{{reminderMounted && record}}" at="{{record.remindAt || ''}}" wechat-available="{{record.wechatAvailable}}" wechat-scheduled="{{record.wechatReminderStatus === 'PENDING'}}" busy="{{working}}" bind:submit="saveReminder" bind:dismiss="closeReminder" bind:clear="clearReminder" />
+  <reminder-form wx:if="{{reminderMounted && record}}" at="{{record.remindAt || ''}}" zone-id="{{record.displayZone}}" repeat="{{record.reminderRepeat || 'once'}}" wechat-available="{{record.wechatAvailable}}" wechat-scheduled="{{record.wechatReminderStatus === 'PENDING' && (!record.reminderFirstAt || record.reminderFirstAt === record.remindAt)}}" busy="{{working}}" bind:submit="saveReminder" bind:dismiss="closeReminder" bind:clear="clearReminder" />
 </page-container>

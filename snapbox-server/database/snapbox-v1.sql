@@ -54,16 +54,24 @@ CREATE TABLE `sb_record` (
   `purge_after` datetime(3) DEFAULT NULL,
   `purge_requested_at` datetime(3) DEFAULT NULL,
   `remind_at` datetime(3) DEFAULT NULL,
+  `reminder_repeat` varchar(8) CHARACTER SET ascii COLLATE ascii_bin NOT NULL DEFAULT 'once',
+  `reminder_zone` varchar(64) DEFAULT NULL,
+  `content_digest` binary(32) GENERATED ALWAYS AS (UNHEX(SHA2(NULLIF(TRIM(`content`), ''), 256))) STORED,
   PRIMARY KEY (`id`),
   UNIQUE KEY `uk_record_owner_id` (`user_id`,`id`),
   KEY `idx_record_owner_live` (`user_id`,`deleted_at`,`created_at` DESC,`id` DESC),
   KEY `idx_record_owner_status` (`user_id`,`deleted_at`,`status`,`created_at` DESC,`id` DESC),
   KEY `idx_record_purge_due` (`purge_after`,`id`),
   KEY `idx_record_reminder` (`user_id`,`status`,`deleted_at`,`remind_at`,`id`),
+  KEY `idx_record_duplicate` (`user_id`,`content_digest`,`deleted_at`,`id`),
   CONSTRAINT `fk_record_user` FOREIGN KEY (`user_id`) REFERENCES `sb_user` (`id`),
   CONSTRAINT `ck_record_source` CHECK ((`source_type` in (0,1,2))),
   CONSTRAINT `ck_record_status` CHECK ((`status` in (0,1,2))),
-  CONSTRAINT `ck_record_type` CHECK ((`content_type` between 0 and 7))
+  CONSTRAINT `ck_record_type` CHECK ((`content_type` between 0 and 7)),
+  CONSTRAINT `ck_record_reminder_repeat` CHECK (
+    (`reminder_repeat` = 'once' AND `reminder_zone` IS NULL)
+    OR (`reminder_repeat` IN ('daily','weekly','monthly') AND `reminder_zone` IS NOT NULL AND `remind_at` IS NOT NULL)
+  )
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
 -- 创建收纳的幂等回执
@@ -165,4 +173,16 @@ CREATE TABLE `sb_reminder_delivery` (
   CONSTRAINT `fk_reminder_record` FOREIGN KEY (`user_id`, `record_id`) REFERENCES `sb_record` (`user_id`, `id`) ON DELETE CASCADE,
   CONSTRAINT `ck_delivery_state` CHECK ((`target_state` in (_utf8mb4'developer',_utf8mb4'trial',_utf8mb4'formal'))),
   CONSTRAINT `ck_delivery_status` CHECK ((`status` in (_utf8mb4'PENDING',_utf8mb4'SENDING',_utf8mb4'SENT',_utf8mb4'FAILED',_utf8mb4'UNKNOWN',_utf8mb4'EXPIRED')))
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+
+-- 保留已恢复备份包的回执，重复上传同一文件不会再插入记录；注销时随账号移除。
+CREATE TABLE IF NOT EXISTS `sb_backup_import` (
+  `user_id` bigint NOT NULL,
+  `archive_sha256` binary(32) NOT NULL,
+  `records_count` int NOT NULL,
+  `attachments_count` int NOT NULL,
+  `tags_added` int NOT NULL,
+  `restored_at` datetime(3) NOT NULL,
+  PRIMARY KEY (`user_id`,`archive_sha256`),
+  CONSTRAINT `fk_backup_import_user` FOREIGN KEY (`user_id`) REFERENCES `sb_user` (`id`) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;

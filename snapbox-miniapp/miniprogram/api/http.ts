@@ -31,9 +31,19 @@ export function objectOf(value: unknown): Record<string, unknown> {
 }
 
 function rejectionMessage(status: number, code: number | undefined, path: string): string {
+  if (path === '/api/v1/backup' && status === 413) return '备份超过服务端大小限制';
+  if (path === '/api/v1/backup/restore') {
+    if (status === 400 || status === 415 || status === 422) return '请选择 SnapBox 导出的完整 ZIP 备份';
+    if (status === 413) return '备份文件超过大小限制';
+    if (status === 409) return '账号空间或标签数量不足，未恢复任何记录';
+  }
+  if (path === '/api/v1/user/deletion') {
+    if (status === 400) return '微信身份验证失败，请重新确认';
+    if (status === 422) return '请使用登录时的微信账号确认注销';
+  }
   if (path === '/api/v1/user/profile') {
     if (status === 413) return '头像不能超过 2 MB';
-    if (status === 400 || status === 422) return '请检查昵称及 JPG、PNG 头像格式';
+    if (status === 400 || status === 422) return '请检查昵称、时区或 JPG、PNG 头像格式';
   }
   if (path === '/api/v1/attachments/upload') {
     if (status === 413) return '图片最多 10 MiB，语音最多 2 MiB';
@@ -114,7 +124,7 @@ export function uploadFile<T>(origin: string, path: string, token: string, fileP
   return new Promise<T>((resolve, reject) => {
     const offline = () => reject(new ApiError('network', '上传失败，请检查网络后重试'));
     try {
-      wx.uploadFile({ url: `${origin}${path}`, filePath, name, formData: fields, timeout: 60_000,
+      wx.uploadFile({ url: `${origin}${path}`, filePath, name, formData: fields, timeout: path === '/api/v1/backup/restore' ? 300_000 : 60_000,
         header: { Accept: 'application/json', Authorization: `Bearer ${token}` },
         success: ({ statusCode, data }) => {
           let payload: unknown;
@@ -129,14 +139,14 @@ export function uploadFile<T>(origin: string, path: string, token: string, fileP
 
 /** 只拼接已验证的相对 API 路径，令牌放请求头，不经公开图片地址。 */
 export function isDownloadPath(path: unknown): path is string {
-  return typeof path === 'string' && /^\/api\/v1\/(?:attachments\/[1-9][0-9]{0,18}\/content(?:\?variant=thumb)?|user\/profile\/avatar|export)$/.test(path);
+  return typeof path === 'string' && /^\/api\/v1\/(?:attachments\/[1-9][0-9]{0,18}\/content(?:\?variant=thumb)?|user\/profile\/avatar|export|backup)$/.test(path);
 }
 export function downloadFile(origin: string, path: string, token: string): Promise<string> {
   if (!isDownloadPath(path)) return Promise.reject(protocolError());
   return new Promise((resolve,reject) => {
     const fail = () => reject(new ApiError('network','无法读取文件，请重试'));
     try {
-      wx.downloadFile({url:origin+path,header:{Authorization:'Bearer '+token},timeout:30_000,
+      wx.downloadFile({url:origin+path,header:{Authorization:'Bearer '+token},timeout:path === '/api/v1/backup' ? 300_000 : 30_000,
         success:({statusCode,tempFilePath})=>{
           if(statusCode!==200) { reject(new ApiError('http',rejectionMessage(statusCode,undefined,path),statusCode)); return; }
           if(typeof tempFilePath !== 'string' || !tempFilePath) { reject(protocolError()); return; }
