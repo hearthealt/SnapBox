@@ -14,10 +14,10 @@ JSON 导出含文本、标签和附件清单，不包含原图或音频。提醒
 ## 先验收微信登录
 
 1. 准备开发用的 MySQL 库，按[后端启动说明](../snapbox-server/README.md)初始化并启动。给 `snapbox-server/.env` 填**与微信开发者工具项目一致**的 `SNAPBOX_WECHAT_APP_ID` 和该小程序的 `SNAPBOX_WECHAT_APP_SECRET`。AppSecret 不进入小程序文件、不提交，也不发到聊天。
-2. 新克隆时复制 [`project.config.example.json`](project.config.example.json) 为 `project.config.json`，把 `appid` 换成自己的 AppID；已有本机配置不用覆盖。然后用有开发权限的微信号导入 `snapbox-miniapp/` 并点击「编译」。两个本机配置 `project.config.json`、`project.private.config.json` 都不入库。应用没有 npm 运行时依赖，不需要「构建 npm」。
-3. 本机开发者工具的开发版默认请求 `http://127.0.0.1:8080`。用默认端口时先检查 `GET /healthz` 返回 `UP`。若工具拦截本机 HTTP，仅在本机调试时使用工具的本地调试设置；不要把这种配置用于体验或发布。真机、体验版及正式版必须在 [`miniprogram/config/api.ts`](miniprogram/config/api.ts) 填对应版本的 HTTPS 源站（只写域名，不带 `/api/v1`），并在微信公众平台配置 **request 合法域名**。未配置不会尝试登录或回退到本机。
+2. 新克隆时复制 [`project.config.example.json`](project.config.example.json) 为 `project.config.json`，把 `appid` 换成自己的 AppID；已有本机配置不用覆盖。再将 [`local-api.example.ts`](local-api.example.ts) 复制为 `miniprogram/config/local-api.ts`；已有本机文件无需覆盖。用有开发权限的微信号导入 `snapbox-miniapp/` 并点击「编译」。这三个本机配置都不入库。应用没有 npm 运行时依赖，不需要「构建 npm」。
+3. 开发版在开发者工具里默认请求 `http://127.0.0.1:8080`。先确认同一地址的 `GET /healthz` 返回 `UP`。若工具拦截本机 HTTP，只在本机调试时使用工具的「不校验合法域名」选项；用手机连本机则按下方「真机局域网联调」设置。体验版、正式版始终只接受各自在 [`miniprogram/config/api.ts`](miniprogram/config/api.ts) 配置的 HTTPS 源站（只写域名，不带 `/api/v1`），并需要在微信公众平台配置合法域名。未配置时不尝试登录，也不回退到开发地址。
 4. 在「我的」点「微信登录」打开账号资料页，可用微信原生头像选择、昵称输入，也可以留空直接点「确认微信登录」。昵称和头像仅提交到本人资料接口；头像由后端归一化为缩略图，不上传到第三方。保存后关闭小程序（不要点「退出登录」或清数据缓存），重新打开「我的」应恢复同一个账号、头像和昵称。主动退出再打开则显示未登录；此时仅确认微信登录即可，已保存资料不用重选。旧版升级后先确认登录一次。
-5. 真机联调头像时，在微信公众平台按实际用途配置「头像、昵称」的隐私保护指引，并把后端加入 **uploadFile 和 downloadFile 合法域名**；头像、昵称选填。已有开发库请确认是首版结构，头像只读取私有文件：后端拼接方式见[媒体篇](../docs/07-图片附件与对象存储.md)。
+5. 真机联调头像时，在微信公众平台按实际用途配置「头像、昵称」的隐私保护指引。使用 HTTPS API 时，同时配置 **uploadFile 和 downloadFile 合法域名**。头像、昵称选填。已有开发库请确认是首版结构，头像只读取私有文件：后端拼接方式见[媒体篇](../docs/07-图片附件与对象存储.md)。
 
 如果点登录时模拟器提示「登录页未加载」或控制台出现 `unregistered page`，先确认导入的是 `snapbox-miniapp/`。热重载可能让模拟器沿用旧的页面注册表；本项目默认关闭自动热重载。请在微信开发者工具中选择「清缓存 → 清除编译缓存」，再点「编译」。若仍未加载新页面，关闭该项目窗口并重新打开。无需清除登录授权或数据缓存，也无需重启后端。
 
@@ -27,11 +27,20 @@ JSON 导出含文本、标签和附件清单，不包含原图或音频。提醒
 
 首页游客草稿只在内存保留，可跨本次登录返回首页继续手动保存。退出、换号及进程结束不会保留旧账号草稿，服务端记录不受影响。保存的网络结果不明时，同一页面可重试原内容，仍用同一幂等键；要放弃重试，先在收纳列表核对是否已保存。
 
+## 真机局域网联调
+
+1. 手机和电脑连同一个可信 Wi-Fi。用 `ipconfig` 查看电脑正在联网的 WLAN IPv4。在 `snapbox-server/.env` 把 `SNAPBOX_SERVER_ADDRESS` 改成该 IP，再从 OpenIDEA 重启后端。不要把端口转发到公网。
+2. 将 `miniprogram/config/local-api.ts` 的 `lanOrigin` 设为同一地址和端口，例如 `http://192.168.1.100:8080`，不要加 `/api/v1`。未设置开发版 HTTPS 源站时，开发版模拟器与真机都用这个地址；留空则恢复模拟器默认的回环地址。
+3. 先在手机浏览器打开 `http://<电脑IP>:8080/healthz`，确认返回 `{"status":"UP"}`。若电脑能打开而手机不能，检查手机是否还在同一网段、访客 Wi-Fi 是否隔离设备、Windows 防火墙是否允许 Java 在专用网络收流量；不要关闭防火墙。健康检查不过，先不用排查小程序授权。
+4. 在微信开发者工具重新编译，使用「真机调试」扫码进入开发版。若遇到合法域名校验，仅在本机联调时检查工具的「不校验合法域名」设置，不以普通预览或体验版作为 HTTP 联调入口。需要发布时清空 `lanOrigin`、恢复域名校验，并使用已登记的 HTTPS 地址。参考[微信小程序网络说明](https://developers.weixin.qq.com/miniprogram/dev/framework/ability/network.html)。
+
+局域网 HTTP 未加密，只用测试资料；测试完可清空 `lanOrigin`、把后端监听改回 `127.0.0.1` 并重启。切换接口源站可能需要重新登录一次，服务端记录及已保存的头像昵称不变。
+
 ## 文件入口
 
 ```text
 miniprogram/
-  config/api.ts       # 开发、体验、正式环境的公开 API 地址
+  config/api.ts       # HTTPS 源站与开发版局域网地址选择
   api/                # wx.request、微信凭证交换、记录接口及响应校验
   state/              # 会话恢复、页面请求编号、创建与上传重试
   pages/              # 首页、收纳、编辑、详情、我的和管理页

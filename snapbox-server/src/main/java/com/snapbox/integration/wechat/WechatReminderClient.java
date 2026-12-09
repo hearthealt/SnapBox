@@ -5,7 +5,9 @@ import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.ObjectReader;
+import com.fasterxml.jackson.databind.ObjectWriter;
 import com.snapbox.entity.ReminderDelivery.Status;
+import java.net.ProxySelector;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.time.Clock;
@@ -21,6 +23,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.core.NestedExceptionUtils;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.http.client.JdkClientHttpRequestFactory;
 import org.springframework.stereotype.Component;
@@ -36,6 +39,7 @@ public final class WechatReminderClient {
     private static final DateTimeFormatter MESSAGE_TIME = DateTimeFormatter.ofPattern("uuuu年M月d日 HH:mm", Locale.CHINA);
     private final WechatAuthSettings auth;
     private final RestClient client;
+    private final ObjectWriter requestWriter;
     private final ObjectReader responseReader;
     private final Clock clock;
     private String cachedToken;
@@ -48,6 +52,7 @@ public final class WechatReminderClient {
 
     WechatReminderClient(WechatAuthSettings auth, RestClient client, ObjectMapper json, Clock clock) {
         this.auth=auth; this.client=client; this.clock=clock;
+        this.requestWriter=json.writer();
         this.responseReader=json.reader().with(DeserializationFeature.FAIL_ON_TRAILING_TOKENS);
     }
 
@@ -64,10 +69,44 @@ public final class WechatReminderClient {
         try {
             token=accessToken();
         } catch (UpstreamFailure e) {
-            log.warn("微信提醒获取访问凭据失败 reason={} detail={} wxCode={}", e.reason, e.detail, e.errorCode);
+            logTokenFailure(e, "schedule");
             return (openId, templateId, state, id, at, zone) -> new Result(Status.FAILED, e.errorCode);
         }
         return (openId, templateId, state, id, at, zone) -> send(token, openId, templateId, state, id, at, zone);
+    }
+
+    /** 本机启动时可单独验证取凭据；不调用发送接口，不写投递状态。 */
+    void checkAccessToken() {
+        try {
+            accessToken();
+            log.info("微信提醒取凭据自检通过（未发送通知） jvmProxyHint={}", jvmProxyHint());
+        } catch (UpstreamFailure e) {
+            logTokenFailure(e, "startup");
+        }
+    }
+
+    private static void logTokenFailure(UpstreamFailure failure, String trigger) {
+        var hints = failure.httpHints;
+        log.warn("微信提醒获取访问凭据失败 reason={} detail={} wxCode={} trigger={} responseType={} via={} jvmProxyHint={}",
+            failure.reason, failure.detail, failure.errorCode, trigger,
+            hints == null ? null : hints.responseType(), hints == null ? null : hints.via(), jvmProxyHint());
+    }
+
+    // 只记录 JVM 默认代理选择，不记代理地址；direct 不能排除透明代理或网关。
+    private static String jvmProxyHint() {
+        try {
+            var selector = ProxySelector.getDefault();
+            if (selector == null) return "direct";
+            var routes = selector.select(TOKEN_URL);
+            if (routes.isEmpty()) return "unknown";
+            return switch (routes.getFirst().type()) {
+                case DIRECT -> "direct";
+                case HTTP -> "http";
+                case SOCKS -> "socks";
+            };
+        } catch (RuntimeException e) {
+            return "unknown";
+        }
     }
 
     private synchronized String accessToken() {
@@ -119,11 +158,20 @@ public final class WechatReminderClient {
     }
 
     private JsonNode post(URI uri, Object body) {
+        final byte[] payload;
+        try {
+            // 先编码为 UTF-8 字节并明确长度，避免 HTTP/1.1 下以未知长度分块发送。
+            payload = requestWriter.writeValueAsBytes(body);
+        } catch (JsonProcessingException e) {
+            throw new UpstreamFailure("request_json", null);
+        }
         try {
             // 微信 JSON 也可能标记为 text/plain；先读文本，再按 JSON 解析。
-            String raw = client.post().uri(uri).contentType(MediaType.APPLICATION_JSON).body(body).retrieve()
+            String raw = client.post().uri(uri).contentType(MediaType.APPLICATION_JSON)
+                .contentLength(payload.length).body(payload).retrieve()
                 .onStatus(status -> !status.is2xxSuccessful(), (request, response) -> {
-                    throw new UpstreamFailure("http_status", response.getStatusCode().value());
+                    throw new UpstreamFailure("http_status", response.getStatusCode().value(), null,
+                        HttpHints.from(response.getHeaders()));
                 }).body(String.class);
             if (raw == null || raw.isBlank()) throw new UpstreamFailure("empty_response", null);
             var response = responseReader.readTree(raw);
@@ -152,17 +200,34 @@ public final class WechatReminderClient {
         return factory;
     }
 
+    private record HttpHints(String responseType, boolean via) {
+        static HttpHints from(HttpHeaders headers) {
+            // 只使用固定分类，不读取失败响应正文或记录任何原始响应头。
+            String contentType = headers.getFirst(HttpHeaders.CONTENT_TYPE);
+            String media = contentType == null ? "none" : contentType.split(";", 2)[0].trim().toLowerCase(Locale.ROOT);
+            String responseType = switch (media) {
+                case "application/json", "text/plain", "text/html", "none" -> media;
+                default -> "other";
+            };
+            return new HttpHints(responseType, headers.containsKey(HttpHeaders.VIA));
+        }
+    }
+
     private static final class UpstreamFailure extends RuntimeException {
         private final String reason;
         private final Object detail;
         private final Integer errorCode;
+        private final HttpHints httpHints;
 
         UpstreamFailure(String reason, Object detail) { this(reason, detail, null); }
 
-        UpstreamFailure(String reason, Object detail, Integer errorCode) {
+        UpstreamFailure(String reason, Object detail, Integer errorCode) { this(reason, detail, errorCode, null); }
+
+        UpstreamFailure(String reason, Object detail, Integer errorCode, HttpHints httpHints) {
             this.reason=reason;
             this.detail=detail;
             this.errorCode=errorCode;
+            this.httpHints=httpHints;
         }
     }
 }

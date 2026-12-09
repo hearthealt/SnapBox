@@ -24,6 +24,6 @@ snapbox-server/               Spring Boot 后端、数据库结构和 OpenAPI
 
 1. **新库**：在 MySQL 8 的空库执行 [`snapbox-v1.sql`](snapbox-server/database/snapbox-v1.sql)。**已有首版库不重新导入**，继续使用原库与媒体目录。
 2. 把 [`snapbox-server/.env.example`](snapbox-server/.env.example) 复制为同目录 `.env`，填写 MySQL 和真实微信登录凭据；已有 `.env` 不要覆盖。用 Java 21 在 OpenIDEA 运行 `SnapBoxApplication.java`，或在后端目录执行 `mvn spring-boot:run`。
-3. 新克隆时，把 [`snapbox-miniapp/project.config.example.json`](snapbox-miniapp/project.config.example.json) 复制为同目录的 `project.config.json`，填写与后端一致的 AppID。用微信开发者工具导入 `snapbox-miniapp/` 并编译；已有本机项目配置可沿用。
+3. 新克隆时，把 [`snapbox-miniapp/project.config.example.json`](snapbox-miniapp/project.config.example.json) 复制为同目录的 `project.config.json`，填写与后端一致的 AppID。将 [`local-api.example.ts`](snapbox-miniapp/local-api.example.ts) 复制为 `snapbox-miniapp/miniprogram/config/local-api.ts`，再用微信开发者工具导入 `snapbox-miniapp/` 并编译；已有本机配置可沿用。手机连接电脑时见[真机局域网联调](snapbox-miniapp/README.md#真机局域网联调)。
 
 仓库只保存源码和配置模板，不提交 `.env`、实际微信项目配置、数据库备份、上传媒体与编译产物。自定义的本机数据目录建议放在仓库外或 `.local/` 下。

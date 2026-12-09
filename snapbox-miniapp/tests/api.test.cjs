@@ -3,13 +3,65 @@ const assert = require('node:assert/strict');
 const { load } = require('./load-miniapp.cjs');
 const { fixtureWx, fixtures, success, rejected, tick, SESSION_KEY } = require('./wx-fixture.cjs');
 
-test('开发工具以外必须配置 HTTPS；不向未配置的环境索取微信 code', async () => {
+test('未启用局域网时，真机和发布环境缺少 HTTPS 就不索取微信 code', async () => {
   const ui = fixtureWx();
   const auth = await load('state/session.ts', true);
   for (const [env, platform] of [['trial', 'devtools'], ['release', 'devtools'], ['develop', 'ios'], ['develop', 'android']]) {
     ui.env = env;
     ui.platform = platform;
     await assert.rejects(auth.signIn(), /尚未配置/);
+  }
+  assert.equal(ui.logins, 0);
+  assert.deepEqual(ui.calls, []);
+});
+
+async function localApiForTest(t, origin) {
+  const { localApi } = await import('../local-api.example.ts');
+  const original = localApi.lanOrigin;
+  t.after(() => { localApi.lanOrigin = original; });
+  localApi.lanOrigin = origin;
+  return localApi;
+}
+
+test('明确配置局域网后，只有开发版使用它，登录凭证绑定该源站', async (t) => {
+  const lan = 'http://192.168.8.20:8080';
+  await localApiForTest(t, ` ${lan}/ `);
+  const ui = fixtureWx();
+  const { apiOrigin } = await load('config/api.ts');
+  const auth = await load('state/session.ts', true);
+  for (const env of ['trial', 'release']) {
+    ui.env = env;
+    await assert.rejects(auth.signIn(), /尚未配置/);
+  }
+  assert.equal(ui.logins, 0);
+  assert.deepEqual(ui.calls, []);
+
+  ui.env = 'develop';
+  for (const platform of ['devtools', 'android', 'ios']) {
+    ui.platform = platform;
+    assert.equal(apiOrigin(), lan);
+  }
+  assert.deepEqual(await auth.signIn(), fixtures.a);
+  assert.equal(ui.logins, 1);
+  assert.deepEqual(ui.calls.map(({ url }) => url.origin), [lan, lan]);
+  assert.equal(ui.storage.get(SESSION_KEY).origin, lan);
+});
+
+test('局域网只接受带有效端口的私有 IPv4 源站；无效配置不请求网络', async (t) => {
+  const config = await localApiForTest(t, '');
+  const ui = fixtureWx();
+  const { apiOrigin } = await load('config/api.ts');
+  const auth = await load('state/session.ts', true);
+  for (const origin of ['http://10.0.0.1:1', 'http://172.16.0.2:65535', 'http://172.31.255.250:8080']) {
+    config.lanOrigin = origin;
+    assert.equal(apiOrigin(), origin);
+  }
+  for (const origin of ['https://192.168.8.20:8080', 'http://192.168.8.20', 'http://192.168.8.20:0',
+    'http://192.168.8.20:65536', 'http://127.0.0.1:8080', 'http://172.15.0.2:8080', 'http://172.32.0.2:8080',
+    'http://192.168.8.256:8080', 'http://192.168.008.20:8080', 'http://8.8.8.8:8080', 'http://example.com:8080',
+    'http://192.168.8.20:8080/api/v1', 'http://192.168.8.20:8080?next=1', 'http://192.168.8.20:8080@evil.invalid']) {
+    config.lanOrigin = origin;
+    await assert.rejects(auth.signIn(), /HTTP 私有 IPv4 地址和端口/);
   }
   assert.equal(ui.logins, 0);
   assert.deepEqual(ui.calls, []);

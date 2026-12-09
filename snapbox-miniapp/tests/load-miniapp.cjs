@@ -6,6 +6,10 @@ const packageUrl = pathToFileURL(resolve(__dirname, '..') + sep);
 const root = new URL('miniprogram/', packageUrl);
 registerHooks({
   resolve(specifier, context, nextResolve) {
+    // 单元测试使用空模板，不依赖联调机的私有地址，也不需要复制 IDE 配置。
+    if (specifier === './local-api' && context.parentURL?.startsWith(new URL('config/api.ts', root).href)) {
+      return nextResolve(new URL('local-api.example.ts', packageUrl).href, context);
+    }
     // 开发者工具可解析无后缀的 TS 导入；Node 测试补全源码后缀。
     if (context.parentURL?.startsWith(packageUrl.href) && /^\.{1,2}\//.test(specifier) && !extname(specifier)) {
       return nextResolve(`${specifier}.ts`, context);

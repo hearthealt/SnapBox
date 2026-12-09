@@ -22,6 +22,8 @@ import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
+import org.springframework.http.client.ClientHttpRequest;
+import org.springframework.mock.http.client.MockClientHttpRequest;
 import org.springframework.test.web.client.MockRestServiceServer;
 import org.springframework.web.client.RestClient;
 
@@ -48,11 +50,13 @@ class WechatReminderClientTest {
     @Test
     void usesExactTemplateFieldsPrivateLabelAndRecordLinkAndReusesToken() {
         server.expect(requestTo(TOKEN)).andExpect(method(HttpMethod.POST))
+            .andExpect(WechatReminderClientTest::fixedJsonLength)
             .andExpect(jsonPath("$.grant_type").value("client_credential"))
             .andExpect(jsonPath("$.appid").value("wx0000000000000001"))
             .andExpect(jsonPath("$.force_refresh").value(false))
             .andRespond(withSuccess("{\"access_token\":\"synthetic-token\",\"expires_in\":7200}", MediaType.TEXT_PLAIN));
         server.expect(requestTo(SEND)).andExpect(method(HttpMethod.POST))
+            .andExpect(WechatReminderClientTest::fixedJsonLength)
             .andExpect(jsonPath("$.touser").value("fixture-recipient"))
             .andExpect(jsonPath("$.template_id").value("fixture-template"))
             .andExpect(jsonPath("$.miniprogram_state").value("developer"))
@@ -71,7 +75,7 @@ class WechatReminderClientTest {
         server.expect(requestTo(TOKEN)).andRespond(withSuccess(
             "{\"errcode\":40125,\"errmsg\":\"" + PRIVATE_DIAGNOSTIC + "\"}", MediaType.TEXT_PLAIN));
         assertEquals(new WechatReminderClient.Result(Status.FAILED, 40125), send());
-        verifyWarnings(output, "reason=upstream_errcode detail=null wxCode=40125");
+        verifySafeLog(output, "reason=upstream_errcode detail=null wxCode=40125");
     }
 
     @Test
@@ -81,7 +85,29 @@ class WechatReminderClientTest {
             .location(URI.create("https://example.invalid/" + PRIVATE_DIAGNOSTIC)));
         assertEquals(new WechatReminderClient.Result(Status.FAILED, null), send());
         assertEquals(new WechatReminderClient.Result(Status.FAILED, null), send());
-        verifyWarnings(output, "reason=http_status detail=502 wxCode=null", "reason=http_status detail=302 wxCode=null");
+        verifySafeLog(output, "reason=http_status detail=502 wxCode=null", "reason=http_status detail=302 wxCode=null");
+    }
+
+    @Test
+    void classifiesHttp412WithoutLeakingHeadersOrBody(CapturedOutput output) {
+        server.expect(requestTo(TOKEN)).andRespond(withStatus(HttpStatus.PRECONDITION_FAILED)
+            .contentType(MediaType.TEXT_HTML).header("Via", PRIVATE_DIAGNOSTIC).body(PRIVATE_DIAGNOSTIC));
+        server.expect(requestTo(TOKEN)).andRespond(withStatus(HttpStatus.PRECONDITION_FAILED)
+            .contentType(MediaType.valueOf("application/x-" + PRIVATE_DIAGNOSTIC)).body(PRIVATE_DIAGNOSTIC));
+        assertEquals(new WechatReminderClient.Result(Status.FAILED, null), send());
+        client.checkAccessToken();
+        verifySafeLog(output,
+            "reason=http_status detail=412 wxCode=null trigger=schedule responseType=text/html via=true jvmProxyHint=",
+            "reason=http_status detail=412 wxCode=null trigger=startup responseType=other via=false jvmProxyHint=");
+    }
+
+    @Test
+    void startupCheckOnlyFetchesTokenAndMakesItAvailableForFutureReminders(CapturedOutput output) {
+        server.expect(requestTo(TOKEN)).andExpect(WechatReminderClientTest::fixedJsonLength)
+            .andRespond(withSuccess("{\"access_token\":\"" + ACCESS_TOKEN + "\",\"expires_in\":7200}", MediaType.APPLICATION_JSON));
+        client.checkAccessToken();
+        client.checkAccessToken(); // 自检复用普通凭据缓存，不重复发请求。
+        verifySafeLog(output, "微信提醒取凭据自检通过（未发送通知）");
     }
 
     @Test
@@ -90,14 +116,14 @@ class WechatReminderClientTest {
         server.expect(requestTo(TOKEN)).andRespond(withSuccess("<html>" + PRIVATE_DIAGNOSTIC + "</html>", MediaType.TEXT_HTML));
         server.expect(requestTo(TOKEN)).andRespond(withSuccess("{\"access_token\":\"" + ACCESS_TOKEN + "\"}", MediaType.APPLICATION_JSON));
         for (int i = 0; i < 3; i++) assertEquals(new WechatReminderClient.Result(Status.FAILED, null), send());
-        verifyWarnings(output, "reason=empty_response detail=null", "reason=invalid_json detail=null", "reason=invalid_payload detail=expires_in");
+        verifySafeLog(output, "reason=empty_response detail=null", "reason=invalid_json detail=null", "reason=invalid_payload detail=expires_in");
     }
 
     @Test
     void recordsTokenTransportFailureWithoutExceptionMessage(CapturedOutput output) {
         server.expect(requestTo(TOKEN)).andRespond(request -> { throw new HttpTimeoutException(PRIVATE_DIAGNOSTIC); });
         assertEquals(new WechatReminderClient.Result(Status.FAILED, null), send());
-        verifyWarnings(output, "reason=transport detail=HttpTimeoutException wxCode=null");
+        verifySafeLog(output, "reason=transport detail=HttpTimeoutException wxCode=null");
     }
 
     @Test
@@ -105,7 +131,7 @@ class WechatReminderClientTest {
         server.expect(requestTo(TOKEN)).andRespond(withSuccess("{\"access_token\":\"synthetic-token\",\"expires_in\":7200}", MediaType.APPLICATION_JSON));
         server.expect(requestTo(SEND)).andRespond(request -> { throw new IOException(PRIVATE_DIAGNOSTIC + " " + request.getURI()); });
         assertEquals(new WechatReminderClient.Result(Status.UNKNOWN, null), send());
-        verifyWarnings(output, "recordId=42 reason=transport detail=IOException");
+        verifySafeLog(output, "recordId=42 reason=transport detail=IOException");
     }
 
     @Test
@@ -113,10 +139,18 @@ class WechatReminderClientTest {
         server.expect(requestTo(TOKEN)).andRespond(withSuccess("{\"access_token\":\"synthetic-token\",\"expires_in\":7200}", MediaType.APPLICATION_JSON));
         server.expect(requestTo(SEND)).andRespond(withSuccess("{\"errcode\":0}" + PRIVATE_DIAGNOSTIC, MediaType.TEXT_PLAIN));
         assertEquals(new WechatReminderClient.Result(Status.UNKNOWN, null), send());
-        verifyWarnings(output, "recordId=42 reason=invalid_json detail=null");
+        verifySafeLog(output, "recordId=42 reason=invalid_json detail=null");
     }
 
-    private void verifyWarnings(CapturedOutput output, String... fragments) {
+    private static void fixedJsonLength(ClientHttpRequest request) {
+        var mock = (MockClientHttpRequest) request;
+        int actualBytes = mock.getBodyAsBytes().length;
+        assertTrue(actualBytes > 0);
+        assertEquals((long) actualBytes, request.getHeaders().getContentLength());
+        assertEquals(MediaType.APPLICATION_JSON, request.getHeaders().getContentType());
+    }
+
+    private void verifySafeLog(CapturedOutput output, String... fragments) {
         server.verify();
         var text = output.getAll();
         for (String fragment : fragments) assertTrue(text.contains(fragment), fragment);

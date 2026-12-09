@@ -19,7 +19,7 @@
 
    `.env` 每行 `KEY=value`，不加 `export` 或引号。已有文件不要覆盖。环境变量可以覆盖 `.env`，改完重启；生产部署中凭据不随源码或小程序发布。
 3. **OpenIDEA/IDEA** 直接运行 `src/main/java/com/snapbox/SnapBoxApplication.java`。工作目录用 SnapBox 根目录或 `snapbox-server/`，应用会各自尝试 `./snapbox-server/.env` 和 `./.env`，二者都有时 `./.env` 优先。
-4. 启动后检查 `GET http://127.0.0.1:8080/healthz`。返回 `{"status":"UP"}` 表示可读取当前 9 张核心业务表；不代表微信换码或通知已通过真机验证。
+4. 启动后检查 `GET /healthz`（默认 `http://127.0.0.1:8080/healthz`）。返回 `{"status":"UP"}` 表示可读取当前 9 张核心业务表；不代表微信换码或通知已通过真机验证。若要局域网真机调试，只在本机 `.env` 改为 WLAN IPv4 并重启，用该 IP 替代 `127.0.0.1`。如果 OpenIDEA 启动配置另外设置了 `SNAPBOX_SERVER_ADDRESS`，环境变量会覆盖 `.env`。
 
 也可在 `snapbox-server/` 运行：
 
@@ -55,7 +55,7 @@ database/snapbox-v1.sql               # 首版空库结构
 
 - `healthz` 失败：检查 `.env` 工作目录、MySQL 账号、密码和迁移版本。`using password: NO` 多数是密码未配置或启动时没加载到。
 - 健康检查通过但登录 `50300`：根据响应 `requestId` 查 `微信换码失败`。`missing_credentials` 表示后端没加载凭据；`transport` 检查去微信的网络；`upstream_errcode` 看数字错误码；`response_*` 检查上游 JSON 和网络代理。
-- 真机无法加载：检查小程序指定版本的 HTTPS API 源站和小程序后台合法域名。手机的 `127.0.0.1` 不是电脑的服务地址。
+- 真机无法加载：开发版先按[局域网联调](../snapbox-miniapp/README.md#真机局域网联调)从手机访问 `/healthz`，手机的 `127.0.0.1` 不是电脑；体验与正式版检查 HTTPS 源站和小程序后台合法域名。
 - 提醒站内可见但微信不发：如果日志是 `微信提醒获取访问凭据失败`，先看 `reason`、`detail`、`wxCode` 排查后端取凭据；已取得凭据后再检查模板 ID、当次订阅授权和目标版本。见[提醒联调排错](../docs/08-提醒与微信订阅消息.md#5-openidea-本地联调排错)。
 
 ## 验证与发布

@@ -59,5 +59,6 @@ snapbox:
     app-secret: ${SNAPBOX_WECHAT_APP_SECRET:}
   wechat-reminders:
     enabled: ${SNAPBOX_WECHAT_REMINDERS_ENABLED:false}
+    check-token-on-startup: ${SNAPBOX_WECHAT_REMINDER_TOKEN_CHECK_ON_STARTUP:false}
     template-id: ${SNAPBOX_WECHAT_REMINDER_TEMPLATE_ID:}
     target-state: ${SNAPBOX_WECHAT_REMINDER_TARGET_STATE:formal}

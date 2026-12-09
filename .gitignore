@@ -11,6 +11,7 @@
 *.keystore
 /snapbox-miniapp/project.config.json
 project.private.config.json
+/snapbox-miniapp/miniprogram/config/local-api.ts
 .local/
 
 # IDE 与系统文件
