@@ -43,7 +43,13 @@ java -jar target/snapbox-server-1.0.0.jar
 
 成品是 `snapbox-server/target/bundled/snapbox-server-1.0.0-windows-x64.jar`。把它复制到目标机器，在目标工作目录放置自己的 `.env`，然后运行 `java -jar .\snapbox-server-1.0.0-windows-x64.jar`。目标仍需 Java 21 x64、MySQL 8 和私有媒体目录；识别不用再安装引擎或下载安装模型。若曾手填 `SNAPBOX_*_EXECUTABLE` 或 `SNAPBOX_WHISPER_MODEL`，使用内置默认时删去旧路径。
 
-首次启动校验并自动解包，后续重启复用。普通 `mvn verify` 的 JAR 保持不带引擎；Linux 等平台需用普通 JAR 配对应引擎，不能执行 Windows 包里的 `.exe`。磁盘及迁移检查见[运行目录说明](recognition-runtime/README.md#构建和运行内置-jar)。
+首次启动校验并自动解包，后续重启复用。普通 `mvn verify` 的 JAR 保持不带引擎；Ubuntu 服务器请用下节的包，不能执行 Windows 包里的 `.exe`。磁盘及迁移检查见[运行目录说明](recognition-runtime/README.md#构建和运行内置-jar)。
+
+## Ubuntu 24.04 x64 内置识别 JAR
+
+使用 [GitHub Actions 或 Ubuntu 构建脚本](recognition-runtime/README.md#构建-ubuntu-2404-x64-内置-jar) 生成 `snapbox-server-1.0.0-linux-x64.jar`，不动 Windows 开发包。安装引擎和编译只在构建机做，目标服务器第一次启动校验解包，不联网取识别文件。
+
+在服务器让 `.env` 和 JAR 同目录，先 `cd` 到该目录，再执行 `java -jar snapbox-server-1.0.0-linux-x64.jar`；`systemd` 使用同一 `WorkingDirectory`。`.env` 不进包，不填 Windows 引擎路径；Java 21、MySQL 和私有媒体目录仍要配置。详见 [Ubuntu 部署](recognition-runtime/README.md#部署-ubuntu-2404-x64-内置-jar)。
 
 ## 后端分层
 

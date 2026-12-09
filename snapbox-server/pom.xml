@@ -58,10 +58,14 @@
     <profiles>
         <profile>
             <id>bundle-recognition</id>
+            <properties>
+                <recognition.platform>windows-x64</recognition.platform>
+                <recognition.output>bundled</recognition.output>
+            </properties>
             <build>
-                <!-- 与普通 JAR 产物分目录，避免不 clean 时把上一次内置模型误带入。 -->
-                <directory>${project.basedir}/target/bundled</directory>
-                <finalName>${project.artifactId}-${project.version}-windows-x64</finalName>
+                <!-- 普通包、Windows 包和 Linux 包使用各自的构建目录，不串用识别资源。 -->
+                <directory>${project.basedir}/target/${recognition.output}</directory>
+                <finalName>${project.artifactId}-${project.version}-${recognition.platform}</finalName>
                 <plugins>
                     <plugin>
                         <groupId>org.apache.maven.plugins</groupId>
@@ -78,7 +82,10 @@
                                         <resource>
                                             <directory>${project.build.directory}/staged-resources</directory>
                                             <filtering>false</filtering>
-                                            <includes><include>windows-x64.zip*</include></includes>
+                                            <includes>
+                                                <include>${recognition.platform}.zip</include>
+                                                <include>${recognition.platform}.zip.sha256</include>
+                                            </includes>
                                         </resource>
                                     </resources>
                                 </configuration>

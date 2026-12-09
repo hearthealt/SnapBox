@@ -25,6 +25,7 @@ public class LocalMediaText {
     private final Path whisper;
     private final Path model;
     private final String language;
+    private final Path bundledLinuxLibraries;
 
     @org.springframework.beans.factory.annotation.Autowired
     LocalMediaText(EmbeddedRecognitionRuntime bundled,
@@ -33,19 +34,22 @@ public class LocalMediaText {
                    @Value("${snapbox.media-recognition.whisper-executable:}") String whisper,
                    @Value("${snapbox.media-recognition.whisper-model:}") String model,
                    @Value("${snapbox.media-recognition.whisper-language:zh}") String language) {
-        this(choose(ocr,bundled,"tesseract/tesseract.exe","recognition-runtime/windows-x64/tesseract/tesseract.exe"),
-             choose(ffmpeg,bundled,"ffmpeg/ffmpeg.exe",""),
-             choose(whisper,bundled,"whisper/whisper-cli.exe",""),
-             choose(model,bundled,"models/ggml-base.bin",""), language);
+        this(choose(ocr, bundled.executable("tesseract/tesseract", "recognition-runtime/windows-x64/tesseract/tesseract.exe")),
+             choose(ffmpeg, bundled.executable("ffmpeg/ffmpeg", "")),
+             choose(whisper, bundled.executable("whisper/whisper-cli", "")),
+             choose(model, bundled.directory() == null ? "" : bundled.directory().resolve("models/ggml-base.bin").toString()),
+             language, bundled.linuxLibraries());
     }
 
-    private static String choose(String configured, EmbeddedRecognitionRuntime bundled, String relative, String fallback) {
-        if (!configured.isBlank()) return configured;
-        return bundled.directory()==null ? fallback : bundled.directory().resolve(relative).toString();
-    }
+    private static String choose(String configured, String fallback) { return configured.isBlank() ? fallback : configured; }
 
     LocalMediaText(String ocr, String ffmpeg, String whisper, String model, String language) {
+        this(ocr, ffmpeg, whisper, model, language, null);
+    }
+
+    private LocalMediaText(String ocr, String ffmpeg, String whisper, String model, String language, Path bundledLinuxLibraries) {
         Path workingDirectory = Path.of("").toAbsolutePath();
+        this.bundledLinuxLibraries = bundledLinuxLibraries;
         this.tesseract = configuredPath(ocr, workingDirectory);
         this.ffmpeg = configuredPath(ffmpeg, workingDirectory);
         this.whisper = configuredPath(whisper, workingDirectory);
@@ -140,12 +144,16 @@ public class LocalMediaText {
         return new String(result, StandardCharsets.UTF_8);
     }
 
-    private static String command(String step, List<String> args, Duration timeout, boolean capture) throws Exception {
+    private String command(String step, List<String> args, Duration timeout, boolean capture) throws Exception {
         var builder = new ProcessBuilder(args).redirectError(ProcessBuilder.Redirect.DISCARD);
         if (!capture) builder.redirectOutput(ProcessBuilder.Redirect.DISCARD);
         // 仅保留运行库、临时目录和语言环境，不把服务凭据交给识别子进程。
         var permitted = Set.of("PATH", "SYSTEMROOT", "WINDIR", "TEMP", "TMP", "TMPDIR", "LANG", "LC_ALL", "TESSDATA_PREFIX");
         builder.environment().keySet().removeIf(key -> !permitted.contains(key.toUpperCase(java.util.Locale.ROOT)));
+        // 只有当前 Linux 内置引擎使用随包库；手动配置的系统引擎不受影响。
+        if (bundledLinuxLibraries != null && Path.of(args.getFirst()).startsWith(bundledLinuxLibraries.getParent())) {
+            builder.environment().put("LD_LIBRARY_PATH", bundledLinuxLibraries.toString());
+        }
         builder.environment().put("OMP_THREAD_LIMIT", "2");
         Process process;
         try { process = builder.start(); }

@@ -1,6 +1,6 @@
 # SnapBox 附件识别运行文件
 
-后端引擎、语言包和模型集中放在这里。开发时可直接从本目录使用；交付时可构建 **Windows x64 内置识别 JAR**，不用在目标机器再复制本目录。引擎、模型及下载缓存不进 Git，不进小程序；普通 JAR 也不包含它们。
+后端引擎、语言包和模型集中放在这里。开发时可直接从本目录使用；交付时可以分别构建 **Windows x64** 和 **Ubuntu 24.04 x64** 的内置识别 JAR，不用在目标机器再复制本目录。引擎、模型及下载缓存不进 Git，不进小程序；普通 JAR 也不包含它们。
 
 ```text
 recognition-runtime/
@@ -51,4 +51,34 @@ recognition-runtime/
 4. 可用 `SNAPBOX_RECOGNITION_CACHE_DIR` 指定服务账号专用的可写本地目录，避免网页静态目录或多用户共写。外部引擎显式路径仍优先；想走内置默认，请移除旧覆盖行并从没有外部 `recognition-runtime/paths.properties` 的目标目录启动。缓存受损时先停用共享该目录的进程，再删除日志对应的 `windows-x64-<SHA256>` 子目录，下一次启动会重新解包。换版本以后可按同样方式清理不再使用的旧缓存。
 5. 单包验收：在干净目录启动 → 日志出现「内置识别引擎已就绪」且 `/healthz` 为 `UP` → 上传含已知文字的合成图片、合成普通话 MP3，并请求两种附件识别 → 均应返回 `READY` 且命中预期文字 → 停止后重启，确认对应版本的 `.ready` 未重建。`UP` 只说明后端连接和表结构正常，不替代实际识别请求。
 
-Windows 资源不能在 Linux 上运行。Linux 等平台用普通 JAR 配置该平台的引擎和同一个多语言模型。对外发布前按实际版本核对 [第三方通知](THIRD-PARTY-NOTICES.md)及各二进制的许可证和相应源码交付要求。
+Windows 资源不能在 Linux 上运行；Ubuntu 部署使用下节的包。对外发布前按实际版本核对 [第三方通知](THIRD-PARTY-NOTICES.md)及各二进制的许可证和相应源码交付要求。
+
+## 构建 Ubuntu 24.04 x64 内置 JAR
+
+**入口一：GitHub Actions。** 将后端或打包配置的改动推送到 `main` 时，[Linux 打包工作流](../../.github/workflows/package-linux-x64.yml)自动触发；也可从 **Actions → 打包 Ubuntu x64 内置识别 JAR → Run workflow** 手动重跑。工作流在 Ubuntu 24.04 x64 安装构建依赖、准备并校验模型，执行真实 OCR／转写测试后上传 `snapbox-ubuntu-24.04-x64` 产物。构建不需要生产服务器的 `.env`、MySQL 或 SSH 凭据。
+
+**入口二：自己的 Ubuntu 24.04 x64 构建机**（包括符合条件的 WSL）。建议用构建机，不在生产服务器安装编译器。从仓库根目录执行：
+
+```bash
+sudo apt-get update
+sudo apt-get install -y --no-install-recommends openjdk-21-jdk-headless maven git build-essential cmake curl ca-certificates ffmpeg tesseract-ocr tesseract-ocr-chi-sim tesseract-ocr-eng zip unzip python3 fonts-dejavu-core
+export JAVA_HOME=/usr/lib/jvm/java-21-openjdk-amd64
+bash snapbox-server/tools/package-recognition-linux.sh
+```
+
+- 只在构建阶段准备文件。`recognition-runtime/models/ggml-base.bin` 已存在且校验正确就复用，否则文件缺失时下载固定版本；校验失败不会覆盖已有文件。Linux 用 Ubuntu 原生 Tesseract、FFmpeg 和库，以及编译的 CPU 版 Whisper；**不会使用 Windows 的 `.exe` 或 DLL**。
+- JAR 位于 `snapbox-server/target/bundled-linux-x64/snapbox-server-1.0.0-linux-x64.jar`，同目录有 `.jar.sha256`；脚本会核对 JAR 内 ZIP 的 SHA-256。若只想输出 Linux 资源，给脚本加 `--prepare-only`，将 `snapbox-server/target/bundled-linux-x64/staged-resources/` 的 `linux-x64.zip` 和 `linux-x64.zip.sha256` 一起带回 Windows，再在仓库根目录执行：
+
+  ```powershell
+  & .\snapbox-server\tools\package-recognition-linux.ps1 -RuntimeZip 'D:/Downloads/linux-x64.zip'
+  ```
+
+  该命令在 Windows 校验 Linux ELF、模型和归档摘要、打成 JAR，不在 Windows 运行 Linux 程序。首次实跑需在目标 Ubuntu 上按下一节验收。
+
+## 部署 Ubuntu 24.04 x64 内置 JAR
+
+1. 目标服务器准备 Java 21 x64、可访问的 MySQL 和私有媒体目录。将 `snapbox-server-1.0.0-linux-x64.jar` 与服务器自己的 `.env` 放在同一运行目录；不要复制 Windows 的 `recognition-runtime/` 或 `.env` 中的旧引擎路径。若启用 `prod`，按[后端说明](../README.md)配置 `SNAPBOX_CURSOR_SECRET`。
+2. 在此目录运行 `java -jar snapbox-server-1.0.0-linux-x64.jar`。`systemd` 要把 `WorkingDirectory` 指向这里。引擎首次自动解包到 `.snapbox-recognition/linux-x64-<SHA256>/`；服务器不下载引擎，也不用另外安装 Tesseract、FFmpeg 或 Whisper。应用账号必须有缓存目录写入、执行权限，缓存不要放在 `noexec` 文件系统或公开媒体目录。
+3. 启动日志应出现 `platform=linux-x64` 的「内置识别引擎已就绪」。`/healthz` 为 `UP` 后，用测试图片和录音验证两种附件识别；仅健康检查不验证识别。该包以 Ubuntu 24.04 x64 构建，依赖目标系统 glibc，不用于 ARM64 或承诺兼容其他发行版。
+
+macOS、其他 Linux 发行版或其他架构可以运行普通 JAR，使用各自的本机引擎和同一个兼容模型。

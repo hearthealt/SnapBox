@@ -1,6 +1,6 @@
 # SnapBox 随手收纳站 · 1.0.0
 
-微信小程序 + Java 21/Spring Boot + MySQL 8。支持微信登录和资料、文字/图片/语音收纳、列表/搜索、编辑/标签/收藏、提醒、回收站、ZIP 备份与恢复。断网时可浏览和修改已下载的收纳，也可本机新建，联网后补传。详情页支持图片 OCR、语音转写与结果搜索。OCR、语音转写可使用 Windows x64 内置识别 JAR，或另配本机引擎；微信订阅提醒可单独开关。**不接入流量主或任何广告。**
+微信小程序 + Java 21/Spring Boot + MySQL 8。支持微信登录和资料、文字/图片/语音收纳、列表/搜索、编辑/标签/收藏、提醒、回收站、ZIP 备份与恢复。断网时可浏览和修改已下载的收纳，也可本机新建，联网后补传。详情页支持图片 OCR、语音转写与结果搜索。OCR、语音转写支持按 Windows x64 或 Ubuntu 24.04 x64 构建内置识别 JAR，也可另配本机引擎；微信订阅提醒可单独开关。**不接入流量主或任何广告。**
 
 - **我的 → 设置**：时区、用户协议、隐私政策、微信意见反馈与账号注销。注销是不可恢复操作，只用专门的测试账号验证；已有首版库无须为这些入口重新建库。
 - **我的 → 备份与恢复**：导出含原图和录音的 ZIP，不再限 500 条；可选包恢复到当前账号，保留现有内容与站内循环提醒设置。
@@ -16,7 +16,7 @@
 | 启动后端 | [后端 1.0.0](snapbox-server/README.md) |
 | 导入小程序工程 | [小程序操作说明](snapbox-miniapp/README.md) |
 | 对接 / 导入接口 | [API 使用说明](docs/05-API接口契约.md)；[OpenAPI](snapbox-server/openapi-v1.yaml) |
-| 联调图片和语音、构建内置 JAR | [附件识别引擎配置](docs/06-内容识别与搜索.md#5-附件识别和本机引擎)；[Windows x64 打包](snapbox-server/recognition-runtime/README.md#构建和运行内置-jar) |
+| 联调图片和语音、构建内置 JAR | [附件识别引擎配置](docs/06-内容识别与搜索.md#5-附件识别和本机引擎)；[Windows x64 打包](snapbox-server/recognition-runtime/README.md#构建和运行内置-jar)；[Ubuntu 24.04 x64 打包](snapbox-server/recognition-runtime/README.md#构建-ubuntu-2404-x64-内置-jar) |
 | 导出、恢复、断网使用 | [ZIP 备份与恢复](docs/14-备份与恢复.md)；[离线保存与同步](docs/13-离线保存与同步.md) |
 | 测试、发布、后续计划 | [文档目录](docs/README.md) |
 
