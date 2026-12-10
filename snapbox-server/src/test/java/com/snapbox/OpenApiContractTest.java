@@ -4,6 +4,9 @@ import static org.junit.jupiter.api.Assertions.*;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.snapbox.admin.controller.AdminAuthController;
+import com.snapbox.admin.controller.AdminDataController;
+import com.snapbox.admin.controller.AdminSettingsController;
 import com.snapbox.controller.AttachmentController;
 import com.snapbox.controller.BackupController;
 import com.snapbox.controller.AuthController;
@@ -32,7 +35,7 @@ class OpenApiContractTest {
 
     @Test
     void declaredRoutesAndSecurityMatchTheV1Controllers() throws Exception {
-        JsonNode spec = readSpec();
+        JsonNode spec = readSpec("openapi-v1.yaml");
         assertEquals("1.0.0", spec.path("info").path("version").asText());
         assertTrue(spec.at("/security/0/bearerAuth").isArray());
         var documented = new TreeSet<String>();
@@ -55,9 +58,39 @@ class OpenApiContractTest {
         validateReferences(spec, spec);
     }
 
-    private static JsonNode readSpec() throws Exception {
-        Path file = Path.of("openapi-v1.yaml");
-        if (!Files.isRegularFile(file)) file = Path.of("snapbox-server", "openapi-v1.yaml");
+    @Test
+    void adminApiDocumentsAllOperationsAndProtectsWritesWithCsrf() throws Exception {
+        JsonNode spec=readSpec("openapi-admin-v1.yaml");
+        String base=spec.at("/servers/0/url").asText();
+        assertEquals("/admin-api/v1",base);
+        assertEquals("SNAPBOX_ADMIN_SESSION",spec.at("/components/securitySchemes/AdminSession/name").asText());
+        assertTrue(spec.at("/security/0/AdminSession").isArray());
+        var documented=new TreeSet<String>();
+        var ids=new HashSet<String>();
+        spec.path("paths").fields().forEachRemaining(path->path.getValue().fields().forEachRemaining(operation->{
+            if (!METHODS.contains(operation.getKey())) return;
+            String route=operation.getKey().toUpperCase(Locale.ROOT)+" "+base+path.getKey();
+            var body=operation.getValue();
+            assertTrue(documented.add(route),route);
+            String id=body.path("operationId").asText();
+            assertFalse(id.isBlank(),route);
+            assertTrue(ids.add(id),id);
+            boolean publicRoute=route.equals("GET "+base+"/auth/csrf") || route.equals("POST "+base+"/auth/login");
+            assertEquals(publicRoute,body.has("security"),route);
+            if (publicRoute) assertTrue(body.path("security").isEmpty(),route);
+            if (route.startsWith("POST")) {
+                assertTrue(body.path("parameters").findValuesAsText("$ref").contains("#/components/parameters/Csrf"),route);
+            }
+        }));
+        assertEquals(routes(List.of(AdminAuthController.class,AdminDataController.class,AdminSettingsController.class)),documented);
+        assertTrue(spec.at("/components/schemas/AppSecret/writeOnly").asBoolean());
+        assertFalse(spec.at("/components/schemas/SettingsView/properties").has("appSecret"));
+        validateReferences(spec,spec);
+    }
+
+    private static JsonNode readSpec(String name) throws Exception {
+        Path file = Path.of(name);
+        if (!Files.isRegularFile(file)) file = Path.of("snapbox-server", name);
         var options = new LoaderOptions();
         options.setAllowDuplicateKeys(false);
         try (var reader = Files.newBufferedReader(file)) {
@@ -67,9 +100,13 @@ class OpenApiContractTest {
 
     // 同一方法的 JSON 与 multipart 两种映射在 OpenAPI 中属于同一操作。
     static Set<String> controllerOperations() {
+        return routes(List.of(HealthController.class, AuthController.class, RecordController.class,
+            AttachmentController.class, RecognitionController.class, OrganizationController.class, BackupController.class));
+    }
+
+    private static Set<String> routes(List<Class<?>> controllers) {
         var routes = new TreeSet<String>();
-        for (var controller : List.of(HealthController.class, AuthController.class, RecordController.class,
-                AttachmentController.class, RecognitionController.class, OrganizationController.class, BackupController.class)) {
+        for (var controller : controllers) {
             var root = AnnotatedElementUtils.findMergedAnnotation(controller, RequestMapping.class);
             Arrays.stream(controller.getDeclaredMethods()).forEach(method -> {
                 var mapping = AnnotatedElementUtils.findMergedAnnotation(method, RequestMapping.class);

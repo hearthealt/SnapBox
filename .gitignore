@@ -58,3 +58,9 @@ snapbox-*.zip
 !/snapbox-server/recognition-runtime/README.md
 !/snapbox-server/recognition-runtime/THIRD-PARTY-NOTICES.md
 !/snapbox-server/recognition-runtime/download-voice.ps1
+
+# Web 构建产物直接进入静态根目录；保留其他手写静态文件。
+/snapbox-admin/dist/
+/snapbox-admin/.build-test-*/
+/snapbox-server/src/main/resources/static/index.html
+/snapbox-server/src/main/resources/static/assets/

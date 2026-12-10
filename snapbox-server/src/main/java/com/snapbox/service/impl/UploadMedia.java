@@ -19,12 +19,14 @@ import org.springframework.http.HttpStatus;
 
 /** 先按实际文件头和尺寸校验，再解码、重编码，去除原图的 EXIF 等私人元数据。 */
 record UploadMedia(String extension, String mime, byte[] full, byte[] thumb, int width, int height, int duration, byte[] digest) {
-    private static final int IMAGE_LIMIT = 10 * 1024 * 1024;
-    private static final int VOICE_LIMIT = 2 * 1024 * 1024;
-
     static UploadMedia read(String kind, Integer duration, InputStream file) {
+        // 恢复历史备份仍按固定硬上限验证，不受新上传开关和临时限额影响。
+        return read(kind,duration,file,10,2);
+    }
+
+    static UploadMedia read(String kind, Integer duration, InputStream file, int imageMiB, int voiceMiB) {
         if (!"image".equals(kind) && !"voice".equals(kind)) throw ApiProblem.badRequest("不支持该附件类型");
-        int limit = "voice".equals(kind) ? VOICE_LIMIT : IMAGE_LIMIT;
+        int limit = ("voice".equals(kind) ? voiceMiB : imageMiB) * 1024 * 1024;
         try {
             byte[] bytes = file.readNBytes(limit + 1);
             if (bytes.length > limit) throw new ApiProblem(HttpStatus.PAYLOAD_TOO_LARGE,41300,"文件大小超出限制");
@@ -55,8 +57,8 @@ record UploadMedia(String extension, String mime, byte[] full, byte[] thumb, int
                     // PNG 仍是无损，只降低压缩计算量；完整 JPEG 提高质量，防止截图小字和细线变糊。
                     byte[] clean = encode(full, outputFormat, png ? 0.70f : 0.93f);
                     // 大图优先保留既有大小限制和兼容性，而不是降分辨率或返回超限文件。
-                    if (clean.length > IMAGE_LIMIT) clean = encode(full, outputFormat, -1f);
-                    if (clean.length > IMAGE_LIMIT) throw new ApiProblem(HttpStatus.PAYLOAD_TOO_LARGE,41300,"图片处理后超过 10 MiB，请压缩后再试");
+                    if (clean.length > limit) clean = encode(full, outputFormat, -1f);
+                    if (clean.length > limit) throw new ApiProblem(HttpStatus.PAYLOAD_TOO_LARGE,41300,"图片处理后超过 " + imageMiB + " MiB，请压缩后再试");
                     double scale = Math.min(1, 420.0 / Math.max(w, h));
                     byte[] thumb = encode(rgb(image, Math.max(1, (int)(w*scale)), Math.max(1, (int)(h*scale))), "jpeg", -1f);
                     return new UploadMedia(png ? "png" : "jpg", png ? "image/png" : "image/jpeg", clean, thumb, w, h, 0, hash(bytes, 0));

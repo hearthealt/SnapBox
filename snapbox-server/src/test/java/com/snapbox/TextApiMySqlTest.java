@@ -109,7 +109,7 @@ class TextApiMySqlTest {
     @BeforeEach
     void mockWechatLogin() {
         // 固定身份仅在测试注入，打包后的服务不能通过环境变量启用演示账号。
-        when(wechatLogin.exchange(anyString())).thenAnswer(call -> switch (call.getArgument(0, String.class)) {
+        when(wechatLogin.exchange(anyString(), org.mockito.ArgumentMatchers.any())).thenAnswer(call -> switch (call.getArgument(0, String.class)) {
             case "local-alice" -> new WechatCodeExchange.Identity("snapbox-local", "fixture-alice");
             case "local-bob" -> new WechatCodeExchange.Identity("snapbox-local", "fixture-bob");
             case "local-delete", "local-delete-proof" -> new WechatCodeExchange.Identity("snapbox-local", "fixture-delete");
@@ -144,10 +144,10 @@ class TextApiMySqlTest {
     @Test
     void everyDocumentedOperationWorksOverHttp() throws Exception {
         var owner = new WechatCodeExchange.Identity("snapbox-local", "fixture-http-owner");
-        doReturn(owner).when(wechatLogin).exchange("http-owner");
-        doReturn(owner).when(wechatLogin).exchange("http-owner-proof");
+        doReturn(owner).when(wechatLogin).exchange(org.mockito.ArgumentMatchers.eq("http-owner"), org.mockito.ArgumentMatchers.any());
+        doReturn(owner).when(wechatLogin).exchange(org.mockito.ArgumentMatchers.eq("http-owner-proof"), org.mockito.ArgumentMatchers.any());
         doReturn(new WechatCodeExchange.Identity("snapbox-local", "fixture-http-restore"))
-            .when(wechatLogin).exchange("http-restore");
+            .when(wechatLogin).exchange(org.mockito.ArgumentMatchers.eq("http-restore"), org.mockito.ArgumentMatchers.any());
         when(mediaText.available("image")).thenReturn(true);
         when(mediaText.read(eq("image"), any())).thenReturn("合成 OCR 结果");
         new ApiHttpSmoke(port, json).verify();

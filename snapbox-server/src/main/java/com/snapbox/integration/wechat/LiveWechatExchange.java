@@ -4,6 +4,7 @@ import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.snapbox.common.ApiResponse;
+import com.snapbox.config.runtime.WechatCredentials;
 import com.snapbox.exception.ApiProblem;
 import java.net.URI;
 import java.util.List;
@@ -25,11 +26,15 @@ import org.springframework.web.util.UriComponentsBuilder;
 final class LiveWechatExchange implements WechatCodeExchange {
     private static final Logger log = LoggerFactory.getLogger(LiveWechatExchange.class);
     private static final String CODE_ENDPOINT = "https://api.weixin.qq.com/sns/jscode2session";
-    private final WechatAuthSettings settings;
+    private final java.util.function.Supplier<WechatCredentials> current;
     private final RestClient client;
 
     LiveWechatExchange(WechatAuthSettings settings, RestClient.Builder builder, ObjectMapper json) {
-        this.settings = settings;
+        this(() -> WechatCredentials.of(settings.appId(), settings.appSecret(), 0), builder, json);
+    }
+
+    LiveWechatExchange(java.util.function.Supplier<WechatCredentials> current, RestClient.Builder builder, ObjectMapper json) {
+        this.current = current;
         // 微信有时用 text/plain 标记 JSON；仅在此客户端接受，不改共享或服务端转换器。
         var plainJson = new MappingJackson2HttpMessageConverter(json);
         plainJson.setSupportedMediaTypes(List.of(MediaType.TEXT_PLAIN));
@@ -37,10 +42,14 @@ final class LiveWechatExchange implements WechatCodeExchange {
     }
 
     @Override
-    public Identity exchange(String code) {
+    public Identity exchange(String code) { return exchange(code,current.get()); }
+
+    @Override
+    public Identity exchange(String code, WechatCredentials credentials) {
+        if (credentials == null) throw unavailable("missing_credentials", null);
         long start = System.nanoTime();
         try {
-            return exchangeCode(code);
+            return exchangeCode(code, credentials);
         } finally {
             long elapsed = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start);
             // 仅记录计时和请求编号，换码地址的查询参数包含微信凭证。
@@ -49,11 +58,11 @@ final class LiveWechatExchange implements WechatCodeExchange {
         }
     }
 
-    private Identity exchangeCode(String code) {
+    private Identity exchangeCode(String code, WechatCredentials credentials) {
         URI uri = UriComponentsBuilder.fromUriString(CODE_ENDPOINT)
             .queryParam("appid", "{appId}").queryParam("secret", "{secret}")
             .queryParam("js_code", "{code}").queryParam("grant_type", "authorization_code")
-            .encode().buildAndExpand(settings.appId(), settings.appSecret(), code).toUri();
+            .encode().buildAndExpand(credentials.appId(), credentials.secret(), code).toUri();
         WechatReply reply;
         try {
             // 微信 code 只能使用一次；失败时让客户端重新获取，服务端不自动重试。
@@ -78,7 +87,7 @@ final class LiveWechatExchange implements WechatCodeExchange {
         if (reply.openid() == null || !reply.openid().matches("[A-Za-z0-9_-]{1,128}")) {
             throw unavailable("invalid_identity", null);
         }
-        return new Identity(settings.appId(), reply.openid());
+        return new Identity(credentials.appId(), reply.openid());
     }
 
     static ApiProblem unavailable(String reason, Object detail) {

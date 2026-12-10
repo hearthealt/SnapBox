@@ -1,5 +1,7 @@
 package com.snapbox.service.impl;
 
+import com.snapbox.config.runtime.RuntimeConfigService;
+import com.snapbox.config.runtime.RuntimeSettings;
 import com.snapbox.dto.RecognitionDtos.Item;
 import com.snapbox.entity.AttachmentText;
 import com.snapbox.exception.ApiProblem;
@@ -21,6 +23,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
@@ -38,12 +41,25 @@ public class RecognitionServiceImpl implements RecognitionService {
     private final LocalMediaText engine;
     private final LocalMediaStorage storage;
     private final Clock clock;
+    private final java.util.function.Supplier<RuntimeSettings> settings;
     private final AtomicBoolean running = new AtomicBoolean();
     private final AtomicBoolean requested = new AtomicBoolean();
 
+    @Autowired
+    RecognitionServiceImpl(RecognitionMapper jobs,RecordMapper records,UserMapper users,
+            LocalMediaText engine,LocalMediaStorage storage,Clock clock,RuntimeConfigService runtime) {
+        this(jobs,records,users,engine,storage,clock,() -> runtime.current().settings());
+    }
+
     RecognitionServiceImpl(RecognitionMapper jobs,RecordMapper records,UserMapper users,
             LocalMediaText engine,LocalMediaStorage storage,Clock clock) {
+        this(jobs,records,users,engine,storage,clock,() -> null);
+    }
+
+    private RecognitionServiceImpl(RecognitionMapper jobs,RecordMapper records,UserMapper users,
+            LocalMediaText engine,LocalMediaStorage storage,Clock clock,java.util.function.Supplier<RuntimeSettings> settings) {
         this.jobs=jobs; this.records=records; this.users=users; this.engine=engine; this.storage=storage; this.clock=clock;
+        this.settings=settings;
     }
 
     @Override @Transactional(readOnly=true)
@@ -54,11 +70,16 @@ public class RecognitionServiceImpl implements RecognitionService {
 
     @Override @Transactional
     public Item enqueue(AuthScope account,long recordId,long attachmentId) {
+        var config = settings.get();
         long owner = account.userId();
         if (users.lockActive(owner)==null) throw ApiProblem.unauthorized();
         var row=jobs.get(owner,recordId,attachmentId);
         if (row==null) throw ApiProblem.notFound();
         if (RETRYABLE.contains(row.status())) {
+            // 已排队/执行的任务继续，暂停开关只拦截新的识别请求。
+            if (config != null && ("image".equals(row.kind()) ? !config.ocrEnabled() : !config.voiceEnabled())) {
+                throw new ApiProblem(HttpStatus.SERVICE_UNAVAILABLE,50302,"这类新识别请求已暂停");
+            }
             if (!engine.available(row.kind())) throw ApiProblem.unavailable();
             if (jobs.queued(owner)>=16) throw new ApiProblem(HttpStatus.TOO_MANY_REQUESTS,42900,"等待识别的附件过多");
             if (jobs.enqueue(owner,recordId,attachmentId,now())==0) throw ApiProblem.notFound();

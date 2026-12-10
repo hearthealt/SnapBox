@@ -6,6 +6,8 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.ObjectReader;
 import com.fasterxml.jackson.databind.ObjectWriter;
+import com.snapbox.config.runtime.RuntimeConfigService;
+import com.snapbox.config.runtime.WechatCredentials;
 import com.snapbox.entity.ReminderDelivery.Status;
 import java.net.ProxySelector;
 import java.net.URI;
@@ -37,21 +39,27 @@ public final class WechatReminderClient {
     private static final URI TOKEN_URL = URI.create("https://api.weixin.qq.com/cgi-bin/stable_token");
     private static final String SEND_URL = "https://api.weixin.qq.com/cgi-bin/message/subscribe/send";
     private static final DateTimeFormatter MESSAGE_TIME = DateTimeFormatter.ofPattern("uuuu年M月d日 HH:mm", Locale.CHINA);
-    private final WechatAuthSettings auth;
+    private final java.util.function.Supplier<WechatCredentials> current;
     private final RestClient client;
     private final ObjectWriter requestWriter;
     private final ObjectReader responseReader;
     private final Clock clock;
     private String cachedToken;
+    private String cachedAppId;
+    private long cachedVersion=-1;
     private Instant refreshAt = Instant.EPOCH;
 
     @Autowired
-    WechatReminderClient(WechatAuthSettings auth, RestClient.Builder builder, ObjectMapper json, Clock clock) {
-        this(auth, builder.clone().requestFactory(transport()).build(), json, clock);
+    WechatReminderClient(RuntimeConfigService runtime, RestClient.Builder builder, ObjectMapper json, Clock clock) {
+        this(() -> runtime.current().credential(), builder.clone().requestFactory(transport()).build(), json, clock);
     }
 
     WechatReminderClient(WechatAuthSettings auth, RestClient client, ObjectMapper json, Clock clock) {
-        this.auth=auth; this.client=client; this.clock=clock;
+        this(() -> WechatCredentials.of(auth.appId(),auth.appSecret(),0),client,json,clock);
+    }
+
+    private WechatReminderClient(java.util.function.Supplier<WechatCredentials> current, RestClient client, ObjectMapper json, Clock clock) {
+        this.current=current; this.client=client; this.clock=clock;
         this.requestWriter=json.writer();
         this.responseReader=json.reader().with(DeserializationFeature.FAIL_ON_TRAILING_TOKENS);
     }
@@ -110,26 +118,81 @@ public final class WechatReminderClient {
     }
 
     private synchronized String accessToken() {
-        Instant now = clock.instant();
-        if (cachedToken != null && now.isBefore(refreshAt)) return cachedToken;
-        var reply = post(TOKEN_URL, Map.of("grant_type", "client_credential", "appid", auth.appId(),
-            "secret", auth.appSecret(), "force_refresh", false));
-        if (reply.has("errcode")) {
-            int code = errorCode(reply);
-            if (code != 0) throw new UpstreamFailure("upstream_errcode", null, code);
-        }
-        var tokenField = reply.path("access_token");
-        if (!tokenField.isTextual() || !tokenField.textValue().matches("[A-Za-z0-9._-]{1,8192}")) {
-            throw new UpstreamFailure("invalid_payload", "access_token");
-        }
-        var expiry = reply.path("expires_in");
-        if (!expiry.isIntegralNumber() || !expiry.canConvertToInt() || expiry.intValue() < 1) {
-            throw new UpstreamFailure("invalid_payload", "expires_in");
-        }
-        int expiresIn = expiry.intValue();
-        cachedToken = tokenField.textValue();
-        refreshAt = now.plusSeconds(Math.min(7200, expiresIn) - Math.min(120, expiresIn / 2));
+        var credential=current.get();
+        if (credential==null) throw new UpstreamFailure("missing_credentials",null);
+        Instant now=clock.instant();
+        if (cachedToken!=null && now.isBefore(refreshAt) && credential.version()==cachedVersion
+                && credential.appId().equals(cachedAppId)) return cachedToken;
+        var fresh=fetchToken(credential);
+        cachedToken=fresh.value();
+        cachedAppId=credential.appId();
+        cachedVersion=credential.version();
+        refreshAt=now.plusSeconds(Math.min(7200,fresh.expiresIn())-Math.min(120,fresh.expiresIn()/2));
         return cachedToken;
+    }
+
+    private AccessToken fetchToken(WechatCredentials credential) {
+        var reply=post(TOKEN_URL,Map.of("grant_type","client_credential","appid",credential.appId(),
+            "secret",credential.secret(),"force_refresh",false));
+        if (reply.has("errcode")) {
+            int code=errorCode(reply);
+            if (code!=0) throw new UpstreamFailure("upstream_errcode",null,code);
+        }
+        var token=reply.path("access_token");
+        var expiry=reply.path("expires_in");
+        if (!token.isTextual() || !token.textValue().matches("[A-Za-z0-9._-]{1,8192}")) {
+            throw new UpstreamFailure("invalid_payload","access_token");
+        }
+        if (!expiry.isIntegralNumber() || !expiry.canConvertToInt() || expiry.intValue()<1) {
+            throw new UpstreamFailure("invalid_payload","expires_in");
+        }
+        return new AccessToken(token.textValue(),expiry.intValue());
+    }
+
+    private record AccessToken(String value,int expiresIn) {
+        @Override public String toString() { return "AccessToken[redacted]"; }
+    }
+    public record Verification(boolean passed,boolean templateChecked,String message,Integer wxCode,String checkedAt) {}
+    private static final String TEMPLATE_URL="https://api.weixin.qq.com/wxaapi/newtmpl/gettemplate";
+    private static final java.util.regex.Pattern KEYWORD=java.util.regex.Pattern.compile("\\{\\{([a-z]+[0-9]+)\\.DATA\\}\\}");
+
+    /** 检查草稿凭据不使用也不改动投递缓存；不强制刷新 Token，不发送通知。 */
+    public Verification verify(WechatCredentials credential,String templateId) {
+        if (credential==null) return verification(false,false,"未配置有效的 AppID 和 AppSecret",null);
+        boolean checkingTemplate=false;
+        try {
+            var token=fetchToken(credential);
+            if (templateId==null || templateId.isEmpty()) return verification(true,false,"微信凭据校验通过",null);
+            checkingTemplate=true;
+            var reply=read(client.get().uri(URI.create(TEMPLATE_URL+"?access_token="+token.value())));
+            int code=errorCode(reply);
+            if (code!=0) throw new UpstreamFailure("upstream_errcode",null,code);
+            var data=reply.path("data");
+            if (!data.isArray()) throw new UpstreamFailure("invalid_payload","template_list");
+            for (var template:data) {
+                if (!templateId.equals(template.path("priTmplId").asText())) continue;
+                var matcher=KEYWORD.matcher(template.path("content").asText());
+                var keys=new java.util.HashSet<String>();
+                while (matcher.find()) keys.add(matcher.group(1));
+                return keys.equals(java.util.Set.of("thing26","time23"))
+                    ? verification(true,true,"微信凭据和通知模板校验通过",null)
+                    : verification(false,true,"模板字段须与当前发送逻辑一致：thing26、time23",null);
+            }
+            return verification(false,true,"在当前小程序的订阅模板列表中找不到该模板",null);
+        } catch (UpstreamFailure e) {
+            String message;
+            if (e.errorCode==null) message="微信接口暂不可用，请检查服务器网络或代理";
+            else message=switch (e.errorCode) {
+                case 40001,40013,40125 -> "微信未接受凭据，请核对 AppID 和 AppSecret";
+                case 40164 -> "微信拒绝访问，请检查服务器出口 IP 白名单";
+                default -> "微信接口未通过检查，请在微信平台核对权限或额度";
+            };
+            return verification(false,checkingTemplate,message,e.errorCode);
+        }
+    }
+
+    private Verification verification(boolean passed,boolean templateChecked,String message,Integer code) {
+        return new Verification(passed,templateChecked,message,code,clock.instant().toString());
     }
 
     private Result send(String token, String openId, String templateId, String state,
@@ -165,11 +228,14 @@ public final class WechatReminderClient {
         } catch (JsonProcessingException e) {
             throw new UpstreamFailure("request_json", null);
         }
+        return read(client.post().uri(uri).contentType(MediaType.APPLICATION_JSON).contentLength(payload.length).body(payload));
+    }
+
+    private JsonNode read(RestClient.RequestHeadersSpec<?> request) {
         try {
             // 微信 JSON 也可能标记为 text/plain；先读文本，再按 JSON 解析。
-            String raw = client.post().uri(uri).contentType(MediaType.APPLICATION_JSON)
-                .contentLength(payload.length).body(payload).retrieve()
-                .onStatus(status -> !status.is2xxSuccessful(), (request, response) -> {
+            String raw = request.retrieve()
+                .onStatus(status -> !status.is2xxSuccessful(), (upstream, response) -> {
                     throw new UpstreamFailure("http_status", response.getStatusCode().value(), null,
                         HttpHints.from(response.getHeaders()));
                 }).body(String.class);

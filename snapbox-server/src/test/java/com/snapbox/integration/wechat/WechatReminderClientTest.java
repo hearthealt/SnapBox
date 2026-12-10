@@ -71,6 +71,26 @@ class WechatReminderClientTest {
     }
 
     @Test
+    void checksDraftTemplateAndNeverCreatesADelivery(CapturedOutput output) {
+        var draft=com.snapbox.config.runtime.WechatCredentials.of("wx0000000000000001",SECRET,0);
+        String list="https://api.weixin.qq.com/wxaapi/newtmpl/gettemplate?access_token="+ACCESS_TOKEN;
+        for (String fields : new String[]{"{{thing26.DATA}} {{time23.DATA}}", "{{thing3.DATA}} {{time23.DATA}}"}) {
+            server.expect(requestTo(TOKEN)).andExpect(method(HttpMethod.POST))
+                .andExpect(jsonPath("$.force_refresh").value(false))
+                .andRespond(withSuccess("{\"access_token\":\""+ACCESS_TOKEN+"\",\"expires_in\":7200}",MediaType.TEXT_PLAIN));
+            server.expect(requestTo(list)).andExpect(method(HttpMethod.GET))
+                .andRespond(withSuccess("{\"errcode\":0,\"data\":[{\"priTmplId\":\"test-template\",\"content\":\""+fields+"\"}]}",MediaType.TEXT_PLAIN));
+        }
+        assertTrue(client.verify(draft,"test-template").passed());
+        var mismatch=client.verify(draft,"test-template");
+        assertFalse(mismatch.passed());
+        assertTrue(mismatch.templateChecked());
+        assertFalse(mismatch.toString().contains(ACCESS_TOKEN));
+        assertFalse(output.toString().contains(ACCESS_TOKEN));
+        server.verify();
+    }
+
+    @Test
     void noSendWithoutServiceCredential(CapturedOutput output) {
         server.expect(requestTo(TOKEN)).andRespond(withSuccess(
             "{\"errcode\":40125,\"errmsg\":\"" + PRIVATE_DIAGNOSTIC + "\"}", MediaType.TEXT_PLAIN));

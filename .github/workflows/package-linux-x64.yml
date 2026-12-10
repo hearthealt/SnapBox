@@ -5,7 +5,10 @@ on:
     branches: [main]
     paths:
       - '.github/workflows/package-linux-x64.yml'
+      - 'snapbox-admin/**'
+      - 'snapbox-server/database/**'
       - 'snapbox-server/pom.xml'
+      - 'snapbox-server/tools/build-web.mjs'
       - 'snapbox-server/src/**'
       - 'snapbox-server/tools/package-recognition-linux.sh'
       - 'snapbox-server/recognition-runtime/THIRD-PARTY-NOTICES.md'
@@ -20,6 +23,9 @@ jobs:
     timeout-minutes: 35
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.18.0'
       - name: 安装 Ubuntu 构建依赖
         run: |
           sudo apt-get update

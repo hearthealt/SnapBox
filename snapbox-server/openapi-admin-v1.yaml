@@ -1,0 +1,280 @@
+openapi: 3.0.3
+info:
+  title: SnapBox 私有管理 API
+  version: 1.0.0
+  description: 浏览器从同一源调用；不接受小程序 Bearer。所有写接口都需 X-CSRF-Token。凭据和密码仅作为写入输入，不进入响应或日志。
+servers:
+  - url: /admin-api/v1
+security:
+  - AdminSession: []
+paths:
+  /auth/csrf:
+    get:
+      operationId: adminCsrf
+      summary: 获取当前登录会话的 CSRF Token，未登录时建立短期校验会话
+      security: []
+      responses:
+        '200':
+          description: data.csrfToken；未登录首次调用设置 SNAPBOX_ADMIN_CSRF，仅用于登录前的校验
+  /auth/login:
+    post:
+      operationId: adminLogin
+      summary: 管理员独立登录，成功后轮换会话与 CSRF
+      security: []
+      parameters: [{ $ref: '#/components/parameters/Csrf' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [username, password]
+              properties:
+                username: { type: string, minLength: 3, maxLength: 64 }
+                password: { $ref: '#/components/schemas/Password' }
+      responses:
+        '200': { description: '签发持久 HttpOnly 管理 Cookie；到期前重启不影响会话。data.user 包含 username 和 role（OWNER/VIEWER），data.csrfToken 用于后续修改。' }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '429': { $ref: '#/components/responses/Error' }
+  /auth/me:
+    get:
+      operationId: adminIdentity
+      summary: 查看当前管理员身份
+      responses:
+        '200': { description: data 包含 username 和 role }
+        '401': { $ref: '#/components/responses/Error' }
+  /auth/logout:
+    post:
+      operationId: adminLogout
+      summary: 撤销当前管理会话并清除 Cookie
+      parameters: [{ $ref: '#/components/parameters/Csrf' }]
+      responses:
+        '200': { description: data.accepted 为 true }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+  /overview:
+    get:
+      operationId: adminOverview
+      summary: 统计总览及北京时间的每日新增趋势
+      parameters:
+        - { name: days, in: query, schema: { type: integer, enum: [7, 14, 30, 90], default: 14 } }
+      responses:
+        '200': { description: 'data 包含用户、新增、在库收纳、图片、录音、识别积压和提醒异常数，days[] 为 date/users/records' }
+        '401': { $ref: '#/components/responses/Error' }
+  /users:
+    get:
+      operationId: adminUsers
+      summary: 按编号、昵称、状态和注册日期分页查询用户资料
+      parameters:
+        - { $ref: '#/components/parameters/Page' }
+        - { $ref: '#/components/parameters/Size' }
+        - { name: id, in: query, schema: { type: string, pattern: '^[0-9]{1,19}$' } }
+        - { name: status, in: query, schema: { type: string, enum: [ACTIVE, LOCKED, PENDING_DELETION] } }
+        - { name: nickname, in: query, schema: { type: string, maxLength: 100 }, description: '匹配小程序昵称中的任意片段。忽略首尾空白，空值不筛选；仅 OWNER 可使用非空搜索词。' }
+        - { name: from, in: query, schema: { type: string, format: date }, description: 北京时间的注册起始日 }
+        - { name: to, in: query, schema: { type: string, format: date }, description: 北京时间的注册截止日（含） }
+      responses:
+        '200': { description: 'data 为 items/total/page/size；items 含 id/status/createdAt/lastLoginAt/records/bytes/nickname/hasAvatar。仅 OWNER 可见昵称和头像标记，VIEWER 的这两个字段为 null/false。不返回 OpenID 或头像路径。' }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+  /users/{id}/avatar:
+    get:
+      operationId: adminUserAvatar
+      summary: 管理者读取用户头像，不缓存、不返回存储路径
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: integer, format: int64, minimum: 1 } }
+      responses:
+        '200':
+          description: 用户头像
+          content:
+            image/jpeg:
+              schema: { type: string, format: binary }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+  /storage:
+    get:
+      operationId: adminStorage
+      summary: 查看收纳状态、来源、附件逻辑计量与实际卷容量
+      parameters:
+        - { name: days, in: query, schema: { type: integer, enum: [0, 7, 30, 90, 365], default: 0 }, description: 0 表示全部 }
+      responses:
+        '200': { description: 'data 包含 records/sources/media 和磁盘 disk；不含媒体路径' }
+        '401': { $ref: '#/components/responses/Error' }
+  /operations:
+    get:
+      operationId: adminOperations
+      summary: 检查业务表、识别引擎、任务队列和订阅通知状态
+      responses:
+        '200': { description: 'data 包含 dbUp/disk/ocr/voice/jobs/reminders/failures/sampledAt' }
+        '401': { $ref: '#/components/responses/Error' }
+  /settings:
+    get:
+      operationId: adminSettings
+      summary: 查看当前设置、凭据状态与系统就绪状态，不返回密钥
+      responses:
+        '200': { $ref: '#/components/responses/Settings' }
+        '401': { $ref: '#/components/responses/Error' }
+  /settings/history:
+    get:
+      operationId: adminSettingsHistory
+      summary: 返回最近 40 份非密钥配置快照
+      responses:
+        '200': { description: 'data[] 为 version/settings/operator/changedAt' }
+        '401': { $ref: '#/components/responses/Error' }
+  /settings/wechat/verify:
+    post:
+      operationId: adminVerifyWechat
+      summary: 管理者验证微信凭据及可选模板，不发通知或修改配置
+      parameters: [{ $ref: '#/components/parameters/Csrf' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [password]
+              properties:
+                password: { $ref: '#/components/schemas/Password' }
+                appId: { $ref: '#/components/schemas/AppId' }
+                appSecret: { $ref: '#/components/schemas/AppSecret' }
+                templateId: { type: string, pattern: '^[A-Za-z0-9_-]{0,128}$' }
+      responses:
+        '200': { description: 'data 为 passed/templateChecked/message/wxCode/checkedAt；passed 可为 false' }
+        '403': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+  /settings/publish:
+    post:
+      operationId: adminPublishSettings
+      summary: 管理者带版本发布设置或轮换同一 AppID 密钥
+      parameters: [{ $ref: '#/components/parameters/Csrf' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [password, expectedVersion, settings]
+              properties:
+                password: { $ref: '#/components/schemas/Password' }
+                expectedVersion: { $ref: '#/components/schemas/Version' }
+                settings: { $ref: '#/components/schemas/RuntimeSettings' }
+                appId: { $ref: '#/components/schemas/AppId' }
+                appSecret: { $ref: '#/components/schemas/AppSecret' }
+      responses:
+        '200': { $ref: '#/components/responses/Settings' }
+        '403': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/Error' }
+  /settings/rollback:
+    post:
+      operationId: adminRollbackSettings
+      summary: 将历史非密钥设置发布为新版本
+      parameters: [{ $ref: '#/components/parameters/Csrf' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [password, expectedVersion, version]
+              properties:
+                password: { $ref: '#/components/schemas/Password' }
+                expectedVersion: { $ref: '#/components/schemas/Version' }
+                version: { $ref: '#/components/schemas/Version' }
+      responses:
+        '200': { $ref: '#/components/responses/Settings' }
+        '403': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /audit:
+    get:
+      operationId: adminAudit
+      summary: 分页查询脱敏管理审计
+      parameters:
+        - { $ref: '#/components/parameters/Page' }
+        - { $ref: '#/components/parameters/Size' }
+        - name: action
+          in: query
+          schema: { type: string, enum: [LOGIN, LOGOUT, REAUTH, VERIFY_WECHAT, PUBLISH_CONFIG, ROLLBACK_CONFIG] }
+      responses:
+        '200': { description: 'data 为分页结构；items 仅含 id/operator/action/outcome/version/summary/requestId/createdAt' }
+        '401': { $ref: '#/components/responses/Error' }
+components:
+  securitySchemes:
+    AdminSession: { type: apiKey, in: cookie, name: SNAPBOX_ADMIN_SESSION }
+  parameters:
+    Csrf: { name: X-CSRF-Token, in: header, required: true, schema: { type: string } }
+    Page: { name: page, in: query, schema: { type: integer, minimum: 1, maximum: 10000, default: 1 } }
+    Size: { name: size, in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 20 } }
+  responses:
+    Error:
+      description: 脱敏业务错误（响应带 requestId）
+      content: { application/json: { schema: { $ref: '#/components/schemas/Envelope' } } }
+    Conflict:
+      description: 配置版本冲突（40920）；重新加载后再编辑，不自动重试发布
+      content: { application/json: { schema: { $ref: '#/components/schemas/Envelope' } } }
+    Settings:
+      description: 当前运行配置，不含 AppSecret
+      content:
+        application/json:
+          schema:
+            allOf:
+              - { $ref: '#/components/schemas/Envelope' }
+              - type: object
+                properties:
+                  data: { $ref: '#/components/schemas/SettingsView' }
+  schemas:
+    Envelope:
+      type: object
+      required: [code, message, data, requestId]
+      properties:
+        code: { type: integer }
+        message: { type: string }
+        data: { nullable: true }
+        requestId: { type: string, nullable: true }
+    Password: { type: string, format: password, writeOnly: true, maxLength: 72 }
+    AppId: { type: string, pattern: '^wx[0-9a-fA-F]{16}$' }
+    AppSecret: { type: string, format: password, writeOnly: true, pattern: '^(|[A-Za-z0-9]{32})$' }
+    Version: { type: string, pattern: '^[0-9]{1,19}$', description: 0 表示尚未发布数据库配置 }
+    RuntimeSettings:
+      type: object
+      additionalProperties: false
+      required: [loginEnabled, registrationEnabled, remindersEnabled, reminderTemplateId, ocrEnabled, voiceEnabled, uploadsEnabled, imageMiB, voiceMiB, slowMs]
+      properties:
+        loginEnabled: { type: boolean }
+        registrationEnabled: { type: boolean }
+        remindersEnabled: { type: boolean }
+        reminderTemplateId: { type: string, pattern: '^[A-Za-z0-9_-]{0,128}$' }
+        ocrEnabled: { type: boolean }
+        voiceEnabled: { type: boolean }
+        uploadsEnabled: { type: boolean }
+        imageMiB: { type: integer, minimum: 1, maximum: 10 }
+        voiceMiB: { type: integer, minimum: 1, maximum: 2 }
+        slowMs: { type: integer, minimum: 0, maximum: 60000 }
+        miniappSessionDays: { type: integer, minimum: 1, maximum: 30, description: '新小程序登录的有效天数。部署默认 7；发布时省略则保留现值。' }
+        adminSessionHours: { type: integer, minimum: 1, maximum: 24, description: '新 Web 登录的有效小时数。部署默认 8；发布时省略则保留现值。' }
+    SettingsView:
+      type: object
+      properties:
+        version: { $ref: '#/components/schemas/Version' }
+        source: { type: string, enum: [DEPLOYMENT, DATABASE] }
+        settings: { $ref: '#/components/schemas/RuntimeSettings' }
+        appId: { type: string }
+        credential: { type: string, enum: [CONFIGURED, MISSING, ERROR] }
+        masterKeyReady: { type: boolean }
+        storeReady: { type: boolean }
+        readable: { type: boolean }
+        ocrReady: { type: boolean }
+        voiceReady: { type: boolean }
+        targetState: { type: string, enum: [developer, trial, formal] }
+        lastCheck:
+          type: object
+          nullable: true
+          description: 最近一次手动检查结果，可能是草稿而非已发布配置
+          properties:
+            outcome: { type: string }
+            summary: { type: string }
+            checkedAt: { type: string, format: date-time }

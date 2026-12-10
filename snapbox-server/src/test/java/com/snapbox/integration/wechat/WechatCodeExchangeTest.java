@@ -128,11 +128,12 @@ class WechatCodeExchangeTest {
     }
 
     @Test
-    void missingCredentialsCannotIssueTokensAndPartialConfigFailsFast() {
+    void missingCredentialsCannotIssueTokensAndRuntimeCanRepairThem() {
+        var runtime = org.mockito.Mockito.mock(com.snapbox.config.runtime.RuntimeConfigService.class);
         var config = new WechatAuthConfiguration();
-        var missing = config.wechatExchange(new WechatAuthSettings("", ""), RestClient.builder(), JSON);
+        var snapshot = new com.snapbox.config.runtime.RuntimeConfigService.Snapshot(0,null,SETTINGS.appId(),null,false,true);
+        org.mockito.Mockito.when(runtime.current()).thenReturn(snapshot);
+        var missing = config.wechatExchange(runtime, RestClient.builder(), JSON);
         assertEquals(50300, assertThrows(ApiProblem.class, () -> missing.exchange("synthetic_code")).code());
-        assertThrows(IllegalStateException.class, () -> config.wechatExchange(
-            new WechatAuthSettings(SETTINGS.appId(), ""), RestClient.builder(), JSON));
     }
 }

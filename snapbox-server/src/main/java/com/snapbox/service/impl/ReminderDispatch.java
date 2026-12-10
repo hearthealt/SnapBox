@@ -52,6 +52,7 @@ public class ReminderDispatch {
         if (jobs.isEmpty()) return;
         var dispatch = wechat.prepare();
         for (var job : jobs) {
+            if (!policy.enabled()) return;
             var recipient = tx.execute(status -> claim(job));
             if (recipient == null || !deliveries.stillSending(job)) continue;
             // SENDING 已提交。仅已发起的请求可能与用户取消/改期交错，不能保证撤回。
@@ -66,6 +67,7 @@ public class ReminderDispatch {
     }
 
     private Recipient claim(ReminderDelivery job) {
+        if (!policy.enabled()) return null;
         // 与记录写入使用相同加锁顺序：账号 → 记录 → 投递版本。
         var account = users.lockActive(job.userId());
         var row = account == null ? null : records.lock(job.userId(), job.recordId());

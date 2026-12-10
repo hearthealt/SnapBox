@@ -1,5 +1,6 @@
 package com.snapbox.service.impl;
 
+import com.snapbox.config.runtime.RuntimeConfigService;
 import com.snapbox.dto.AttachmentDtos;
 import com.snapbox.entity.AttachmentRow;
 import com.snapbox.exception.ApiProblem;
@@ -32,18 +33,22 @@ public class AttachmentServiceImpl implements AttachmentService {
     private final LocalMediaStorage storage;
     private final Clock clock;
     private final TransactionTemplate tx;
+    private final RuntimeConfigService runtime;
 
     AttachmentServiceImpl(AttachmentMapper rows, UserMapper users, LocalMediaStorage storage, Clock clock,
-                          PlatformTransactionManager transactions) {
+                          PlatformTransactionManager transactions, RuntimeConfigService runtime) {
+        this.runtime=runtime;
         this.rows=rows; this.users=users; this.storage=storage; this.clock=clock; tx=new TransactionTemplate(transactions);
     }
 
     @Override
     public AttachmentDtos.Staged upload(AuthScope account, String rawKey, String kind, Integer duration, InputStream file) {
+        var settings = runtime.current().settings();
+        if (!settings.uploadsEnabled()) throw new ApiProblem(HttpStatus.SERVICE_UNAVAILABLE,50303,"新附件上传已暂停");
         String key = key(rawKey);
         if (!decoders.tryAcquire()) throw new ApiProblem(HttpStatus.TOO_MANY_REQUESTS,42900,"文件处理中，请稍后重试");
         try {
-            var image = UploadMedia.read(kind, duration, file);
+            var image = UploadMedia.read(kind, duration, file, settings.imageMiB(), settings.voiceMiB());
             long owner = account.userId();
             var now = now();
             // 先提交带路径的预留行，再写本地文件；写到一半进程退出也能按表清理。

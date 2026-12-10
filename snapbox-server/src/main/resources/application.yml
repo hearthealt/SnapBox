@@ -3,8 +3,18 @@ server:
   port: ${SNAPBOX_SERVER_PORT:8080}
   compression:
     enabled: true
-    mime-types: application/json
+    mime-types: application/json,text/html,text/css,text/javascript,application/javascript,image/svg+xml
     min-response-size: 1KB
+  servlet:
+    session:
+      tracking-modes: cookie
+      cookie:
+        # Servlet 会话只用于登录前的 CSRF；登录 Cookie 由管理认证单独签发。
+        name: SNAPBOX_ADMIN_CSRF
+        path: /admin-api
+        http-only: true
+        secure: ${SNAPBOX_ADMIN_COOKIE_SECURE:true}
+        same-site: strict
   error:
     include-message: never
     include-stacktrace: never

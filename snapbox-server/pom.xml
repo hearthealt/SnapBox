@@ -13,11 +13,16 @@
     <version>1.0.0</version>
     <properties>
         <java.version>21</java.version>
+        <snapbox.web.skip>false</snapbox.web.skip>
         <maven.compiler.proc>none</maven.compiler.proc>
         <mybatis-flex.version>1.9.7</mybatis-flex.version>
         <opencc4j.version>1.14.0</opencc4j.version>
     </properties>
     <dependencies>
+        <dependency>
+            <groupId>org.springframework.security</groupId>
+            <artifactId>spring-security-crypto</artifactId>
+        </dependency>
         <dependency>
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-web</artifactId>
@@ -52,6 +57,42 @@
             <plugin>
                 <groupId>org.springframework.boot</groupId>
                 <artifactId>spring-boot-maven-plugin</artifactId>
+            </plugin>
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-antrun-plugin</artifactId>
+                <version>3.1.0</version>
+                <executions>
+                    <execution>
+                        <id>build-and-stage-web</id>
+                        <phase>generate-resources</phase>
+                        <goals><goal>run</goal></goals>
+                        <configuration>
+                            <skip>${snapbox.web.skip}</skip>
+                            <target>
+                                <exec executable="node" dir="${project.basedir}" failonerror="true">
+                                    <arg value="${project.basedir}/tools/build-web.mjs"/>
+                                    <arg value="${project.build.outputDirectory}"/>
+                                </exec>
+                            </target>
+                        </configuration>
+                    </execution>
+                    <execution>
+                        <id>verify-packaged-web</id>
+                        <phase>package</phase>
+                        <goals><goal>run</goal></goals>
+                        <configuration>
+                            <skip>${snapbox.web.skip}</skip>
+                            <target>
+                                <exec executable="node" dir="${project.basedir}" failonerror="true">
+                                    <arg value="${project.basedir}/tools/build-web.mjs"/>
+                                    <arg value="--verify-jar"/>
+                                    <arg value="${project.build.directory}/${project.build.finalName}.jar"/>
+                                </exec>
+                            </target>
+                        </configuration>
+                    </execution>
+                </executions>
             </plugin>
         </plugins>
     </build>

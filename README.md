@@ -14,6 +14,7 @@
 |---|---|
 | 新建库、升级已有库 | [数据库使用说明](snapbox-server/database/README.md)；[全量建表 SQL](snapbox-server/database/snapbox-v1.sql) |
 | 启动后端 | [后端 1.0.0](snapbox-server/README.md) |
+| 启用 Web 管理台 | [管理页面、配置与一体打包](docs/15-Web管理后台与运行配置.md)；[本地开发](snapbox-admin/README.md) |
 | 导入小程序工程 | [小程序操作说明](snapbox-miniapp/README.md) |
 | 对接 / 导入接口 | [API 使用说明](docs/05-API接口契约.md)；[OpenAPI](snapbox-server/openapi-v1.yaml) |
 | 联调图片和语音、构建内置 JAR | [附件识别引擎配置](docs/06-内容识别与搜索.md#5-附件识别和本机引擎)；[Windows x64 打包](snapbox-server/recognition-runtime/README.md#构建和运行内置-jar)；[Ubuntu 24.04 x64 打包](snapbox-server/recognition-runtime/README.md#构建-ubuntu-2404-x64-内置-jar) |

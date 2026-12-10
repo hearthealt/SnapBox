@@ -1,5 +1,7 @@
 package com.snapbox.service.impl;
 
+import com.snapbox.config.runtime.RuntimeConfigService;
+import com.snapbox.config.runtime.WechatCredentials;
 import com.snapbox.dto.AuthDtos;
 import com.snapbox.entity.UserAccount;
 import com.snapbox.entity.UserProfile;
@@ -35,9 +37,12 @@ public class AuthServiceImpl implements AuthService {
     private final AccountRemovalMapper removal;
     private final LocalMediaStorage storage;
     private final TransactionTemplate accountTransaction;
+    private final RuntimeConfigService runtime;
 
     AuthServiceImpl(WechatCodeExchange exchange, UserMapper users, Sessions sessions, Clock clock,
-                    PlatformTransactionManager transactions, AttachmentMapper media, LocalMediaStorage storage, AccountRemovalMapper removal) {
+                    PlatformTransactionManager transactions, AttachmentMapper media, LocalMediaStorage storage,
+                    AccountRemovalMapper removal, RuntimeConfigService runtime) {
+        this.runtime=runtime;
         this.media=media; this.storage=storage; this.removal=removal;
         this.exchange = exchange;
         this.users = users;
@@ -49,14 +54,23 @@ public class AuthServiceImpl implements AuthService {
 
     @Override
     public AuthDtos.Login login(AuthDtos.LoginRequest request) {
+        var config = runtime.current();
+        if (!config.readable()) throw ApiProblem.unavailable();
+        if (!config.settings().loginEnabled()) {
+            throw new ApiProblem(org.springframework.http.HttpStatus.SERVICE_UNAVAILABLE,50301,"小程序微信登录已暂停");
+        }
         // 先在事务外请求微信，避免等待网络时占用数据库连接或锁。
-        var identity = verifyWechat(request);
+        var identity = verifyWechat(request, config.credential());
         return accountTransaction.execute(status -> {
-            users.upsertIdentity(identity.appId(), identity.openid(), now());
+            if (config.settings().registrationEnabled()) users.upsertIdentity(identity.appId(), identity.openid(), now());
+            else users.touchIdentity(identity.appId(), identity.openid(), now());
             var row = users.profileByIdentity(identity.appId(), identity.openid());
+            if (row == null && !config.settings().registrationEnabled()) {
+                throw new ApiProblem(org.springframework.http.HttpStatus.FORBIDDEN,40301,"暂未开放新用户注册");
+            }
             if (row == null) throw ApiProblem.unauthorized();
             // 与账号锁同事务签发，注销不能插在建号与签发之间；提交后才返回令牌。
-            var issued = sessions.issue(row.id());
+            var issued = sessions.issue(row.id(), config.settings().miniappSessionDays());
             // 登录直接返回当前资料；已保存的头像只下发鉴权路由，不下发磁盘路径。
             var user = toProfile(row);
             return new AuthDtos.Login(issued.token(), "Bearer", issued.expiresAt(), user,
@@ -64,17 +78,17 @@ public class AuthServiceImpl implements AuthService {
         });
     }
 
-    private WechatCodeExchange.Identity verifyWechat(AuthDtos.LoginRequest request) {
+    private WechatCodeExchange.Identity verifyWechat(AuthDtos.LoginRequest request, WechatCredentials credentials) {
         if (request.code() == null || !request.code().matches("[A-Za-z0-9_-]{1,128}")) {
             throw ApiProblem.badRequest("缺少有效的微信登录凭证");
         }
-        return exchange.exchange(request.code());
+        return exchange.exchange(request.code(), credentials);
     }
 
     @Override
     public AuthDtos.AccountDeletion deleteAccount(AuthScope scope, AuthDtos.LoginRequest proof) {
         // 凭证仅用于确认当前微信身份，不走登录接口，更不能据此建号。
-        var identity = verifyWechat(proof);
+        var identity = verifyWechat(proof, runtime.current().credential());
         long owner = scope.userId();
         return accountTransaction.execute(status -> {
             requireActive(users.lockActive(owner));

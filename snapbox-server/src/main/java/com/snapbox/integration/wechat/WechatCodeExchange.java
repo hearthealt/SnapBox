@@ -4,5 +4,9 @@ package com.snapbox.integration.wechat;
 public interface WechatCodeExchange {
     Identity exchange(String code);
 
+    default Identity exchange(String code, com.snapbox.config.runtime.WechatCredentials credentials) {
+        return exchange(code);
+    }
+
     record Identity(String appId, String openid) {}
 }

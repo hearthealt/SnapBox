@@ -6,6 +6,7 @@ import com.fasterxml.jackson.databind.cfg.CoercionAction;
 import com.fasterxml.jackson.databind.cfg.CoercionInputShape;
 import com.fasterxml.jackson.databind.type.LogicalType;
 import com.snapbox.common.ApiResponse;
+import com.snapbox.config.runtime.RuntimeConfigService;
 import com.snapbox.service.BackupService;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
@@ -17,7 +18,6 @@ import java.util.concurrent.TimeUnit;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.slf4j.MDC;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.jackson.Jackson2ObjectMapperBuilderCustomizer;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -47,8 +47,7 @@ class ApiWebConfiguration {
     }
 
     @Bean
-    OncePerRequestFilter apiResponses(ObjectMapper json,
-            @Value("${SNAPBOX_HTTP_SLOW_MS:300}") long slowRequestMs) {
+    OncePerRequestFilter apiResponses(ObjectMapper json, RuntimeConfigService runtime) {
         return new OncePerRequestFilter() {
             @Override
             protected boolean shouldNotFilter(HttpServletRequest request) {
@@ -79,7 +78,8 @@ class ApiWebConfiguration {
                 } finally {
                     long elapsed = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start);
                     int status = completed || response.isCommitted() ? response.getStatus() : 500;
-                    if (elapsed >= Math.max(0, slowRequestMs) || status >= 500 || !completed) {
+                    int slowMs = runtime.slowMs();
+                    if (elapsed >= slowMs || status >= 500 || !completed) {
                         // 只记录 Spring 的路由模板；提前被拒或未匹配时，不回退到原始 URL。
                         Object route = request.getAttribute(HandlerMapping.BEST_MATCHING_PATTERN_ATTRIBUTE);
                         log.info("接口耗时 requestId={} method={} route={} status={} durationMs={} authMs={}",
@@ -92,7 +92,8 @@ class ApiWebConfiguration {
     }
 
     private static boolean isApi(HttpServletRequest request) {
-        return request.getRequestURI().startsWith(request.getContextPath() + "/api/v1/");
+        String path=request.getRequestURI().substring(request.getContextPath().length());
+        return path.startsWith("/api/v1/") || path.startsWith("/admin-api/");
     }
 
     private static long bodyLimit(HttpServletRequest request) {

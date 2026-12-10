@@ -29,6 +29,21 @@ public class LocalMediaStorage {
         root = module.resolve(configured.isBlank() ? "media-data" : configured).normalize();
     }
 
+    public record Disk(long total,long usable) {}
+
+    /** 只提供卷容量，不暴露媒体根路径；未上传时检查最近的实际父目录。 */
+    public Disk disk() {
+        for (Path path=root;path!=null;path=path.getParent()) {
+            if (!Files.exists(path,LinkOption.NOFOLLOW_LINKS)) continue;
+            if (!Files.isDirectory(path,LinkOption.NOFOLLOW_LINKS)) return null;
+            try {
+                var store=Files.getFileStore(path);
+                return new Disk(store.getTotalSpace(),store.getUsableSpace());
+            } catch (IOException | SecurityException e) { return null; }
+        }
+        return null;
+    }
+
     public String key(String category, String extension, Instant now) {
         String key = category + "/" + DATE.format(now) + "/" + UUID.randomUUID() + "." + extension;
         checkedKey(key);

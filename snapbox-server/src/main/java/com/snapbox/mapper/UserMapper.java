@@ -19,6 +19,10 @@ public interface UserMapper {
         """)
     void upsertIdentity(@Param("appId") String appId, @Param("openid") String openid, @Param("now") LocalDateTime now);
 
+    // 关闭注册时只更新已存在且有效的身份，绝不补建账号。
+    @Update("UPDATE sb_user SET last_login_at = #{now} WHERE app_id = #{appId} AND openid = #{openid} AND status = 'ACTIVE'")
+    void touchIdentity(@Param("appId") String appId, @Param("openid") String openid, @Param("now") LocalDateTime now);
+
     @Select("""
         SELECT id, nickname, zone_id, avatar_path FROM sb_user
         WHERE app_id = #{appId} AND openid = #{openid} AND status = 'ACTIVE'

@@ -3,12 +3,10 @@ package com.snapbox.security;
 import com.snapbox.exception.ApiProblem;
 import jakarta.servlet.http.HttpServletRequest;
 import java.util.Enumeration;
-import java.util.regex.Pattern;
 import org.springframework.http.HttpHeaders;
 
 public final class BearerTokens {
     public static final String ATTRIBUTE = "snapbox.auth.bearer";
-    private static final Pattern TOKEN_SHAPE = Pattern.compile("[A-Za-z0-9_-]{43}");
 
     private BearerTokens() {}
 
@@ -21,7 +19,7 @@ public final class BearerTokens {
             throw ApiProblem.unauthorized();
         }
         String token = header.substring(7);
-        if (!TOKEN_SHAPE.matcher(token).matches()) throw ApiProblem.unauthorized();
+        if (!SessionTokens.valid(token)) throw ApiProblem.unauthorized();
         return token;
     }
 }
