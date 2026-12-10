@@ -50,7 +50,7 @@ snapbox-admin/dist/                            # Vite 构建输出
 | `/admin-api/v1/` | 浏览器在同一源访问管理接口，使用独立管理员认证与 CSRF 防护。 |
 | `/api/v1/` | 小程序原有业务接口；路径、域名和 Bearer 认证保持原样。 |
 
-- [先执行 V5、V6 迁移和初始化管理员](../snapbox-admin/README.md)。本地可在管理入口启用后访问 `http://127.0.0.1:8080/`；Web 开发也可用 Vite 代理本机管理 API。直接在 IDE 启动 Spring Boot 不会自动构建 Web，查看包内页面时先走一体构建。
+- [先准备数据库并初始化管理员](../snapbox-admin/README.md)。本地可在管理入口启用后访问 `http://127.0.0.1:8080/`；Web 开发也可用 Vite 代理本机管理 API。直接在 IDE 启动 Spring Boot 不会自动构建 Web，查看包内页面时先走一体构建。
 - 线上建议用独立管理域名。HTTPS 网关只对允许的网络转发根页面、Web 静态资源、前端路由和 `/admin-api/` 到同一个 JAR；关闭管理入口时不暴露页面和接口。Nginx 不单独托管 `dist/`。公开的小程序域名只转发原有业务接口和所需健康检查，不转发根页面、管理静态资源、前端路由或管理 API；Java 继续监听回环地址。管理页面和管理 API 同源，不新增小程序合法域名，不开放通配 CORS；测试和生产凭据保持隔离。
 - 页面入口 `index.html` 不长期缓存，带内容哈希的静态文件可以缓存，敏感管理响应不缓存。Web 代码更新与后端作为同一个 JAR 发布和回退；Web 设置页已接入的业务参数仍能热更新，不需要重新打包。回退到不识别运行配置的旧 JAR 前，必须核对旧版本会读取的开关和凭据，不能误放开已关闭的入口。
 
@@ -131,7 +131,7 @@ snapbox-server/src/main/java/com/snapbox/config/runtime/
                             业务参数校验、运行快照、密钥保护、配置发布
 ```
 
-| 新表（暂定） | 职责 |
+| 后台表 | 职责 |
 |---|---|
 | `sb_admin_account` | 独立管理员、密码哈希、角色、状态、最近登录。 |
 | `sb_admin_session` | 独立管理令牌的 SHA-256 摘要、归属及到期时间；不保存原令牌，不与小程序 `sb_session` 混用。 |
@@ -142,7 +142,7 @@ snapbox-server/src/main/java/com/snapbox/config/runtime/
 
 管理 API 前缀 `/admin-api/v1`。已提供 `GET /auth/csrf`、`POST /auth/login`、`GET /auth/me`、`POST /auth/logout`；`GET /overview`、`GET /users`、`GET /users/{id}/avatar`、`GET /storage`、`GET /operations`；`GET /settings`、`POST /settings/wechat/verify`、`POST /settings/publish`、`GET /settings/history`、`POST /settings/rollback`；`GET /audit`。头像只向已登录的 `OWNER` 返回 JPEG，不作为静态资源暴露。见[独立 OpenAPI](../snapbox-server/openapi-admin-v1.yaml)。设置读写 DTO 分离，异常响应不回显提交的密钥。
 
-首次启用后台按序执行 [V5](../snapbox-server/database/migrations/V5__web_admin.sql) 和 [V6](../snapbox-server/database/migrations/V6__admin_sessions.sql)；已执行 V5 的库只补 V6，不重跑首版 SQL。V6 只新增管理会话表。旧进程内的管理会话不能迁移，升级后旧 Web 用户重新登录一次；小程序原有效会话不受影响。
+新库执行 [全量 SQL](../snapbox-server/database/snapbox-v1.sql) 即包含所有后台表。已有库按[升级说明](../snapbox-server/database/README.md#现有环境不重复导入全量-sql)只补缺少的结构；如果仅缺 `sb_admin_session`，只执行它的建表段。旧进程内的管理会话不能迁移，升级后旧 Web 用户重新登录一次；小程序原有效会话不受影响。
 
 旧配置及旧历史版本可以直接读取，缺少有效期时按原默认值补齐。旧版页面发布请求不传这两个字段时保留现值。部署回退到不认识新增字段的旧管理 JAR 前，需准备与其格式兼容的配置快照；正常的网页配置回退仍支持旧版本。
 

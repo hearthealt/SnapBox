@@ -74,7 +74,7 @@ import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
-    properties = {"server.address=127.0.0.1", "snapbox.wechat-reminders.enabled=false"})
+    properties = {"server.address=127.0.0.1", "snapbox.wechat-reminders.enabled=false", "SNAPBOX_ADMIN_ENABLED=false"})
 @AutoConfigureMockMvc
 @ActiveProfiles("local")
 @EnabledIfEnvironmentVariable(named = "SNAPBOX_IT_DB_URL", matches = "jdbc:mysql://127\\.0\\.0\\.1:[0-9]+/snapbox_it_[a-f0-9]+")

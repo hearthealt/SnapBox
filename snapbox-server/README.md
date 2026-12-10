@@ -4,7 +4,7 @@
 
 ## 本机运行
 
-1. 准备 Java 21、Maven 3.9.x、MySQL 8。全新库执行 [首版全量 SQL](database/snapbox-v1.sql)，已有首版库按[升级说明](database/README.md)核对 V2 识别列、V3 备份恢复回执表及 V4 循环提醒与重复提示字段，不重跑全量 SQL。
+1. 准备 Java 21、Maven 3.9.x、MySQL 8。全新库只执行一次 [全量 SQL](database/snapbox-v1.sql)，包含小程序和 Web 管理后台。已有库按[升级说明](database/README.md#现有环境不重复导入全量-sql)补齐缺项，不重跑全量 SQL。
 2. 若尚无 `snapbox-server/.env`，复制 `.env.example` 后填自己的配置：
 
    | 配置 | 用途 |
@@ -22,7 +22,7 @@
 
    `.env` 每行 `KEY=value`，不加 `export` 或引号。已有文件不要覆盖。环境变量可以覆盖 `.env`，改完重启；生产部署中凭据不随源码或小程序发布。
 3. **OpenIDEA/IDEA** 直接运行 `src/main/java/com/snapbox/SnapBoxApplication.java`。工作目录用 SnapBox 根目录或 `snapbox-server/`，应用会各自尝试 `./snapbox-server/.env` 和 `./.env`，二者都有时 `./.env` 优先。
-4. 启动后检查 `GET /healthz`（默认 `http://127.0.0.1:8080/healthz`）。返回 `{"status":"UP"}` 表示可读取当前 10 张业务表及当前迁移字段（V2 至 V4）；不代表微信换码或通知已通过真机验证。若要局域网真机调试，只在本机 `.env` 改为 WLAN IPv4 并重启，用该 IP 替代 `127.0.0.1`。如果 OpenIDEA 启动配置另外设置了 `SNAPBOX_SERVER_ADDRESS`，环境变量会覆盖 `.env`。
+4. 启动后检查 `GET /healthz`（默认 `http://127.0.0.1:8080/healthz`）。返回 `{"status":"UP"}` 表示可读取当前 10 张小程序业务表及必需字段；不代表微信换码或通知已通过真机验证。若要局域网真机调试，只在本机 `.env` 改为 WLAN IPv4 并重启，用该 IP 替代 `127.0.0.1`。如果 OpenIDEA 启动配置另外设置了 `SNAPBOX_SERVER_ADDRESS`，环境变量会覆盖 `.env`。
 
 也可在 `snapbox-server/` 运行：
 
@@ -53,7 +53,7 @@ java -jar target/snapbox-server-1.0.0.jar
 
 ## Web 管理台与一体打包
 
-- 首次启用须依次执行 [V5](database/migrations/V5__web_admin.sql) 和 [V6](database/migrations/V6__admin_sessions.sql)，已应用 V5 则只补 V6。在运行目录 `.env` 设置 `SNAPBOX_ADMIN_ENABLED=true` 并初始化管理员。HTTP 联调时仅本机设置 `SNAPBOX_ADMIN_COOKIE_SECURE=false`；线上使用 HTTPS 和访问限制。
+- 新库执行全量 SQL 后已包含后台表，已有库先按[升级说明](database/README.md#现有环境不重复导入全量-sql)核对后台表。在运行目录 `.env` 设置 `SNAPBOX_ADMIN_ENABLED=true` 并初始化管理员。HTTP 联调时仅本机设置 `SNAPBOX_ADMIN_COOKIE_SECURE=false`；线上使用 HTTPS 和访问限制。
 - 构建机安装 Node.js 22.18+ 和 npm，执行 `mvn clean package`。Maven 先清理并构建 `../snapbox-admin`，再把入口及资源复制到 `src/main/resources/static/` 根目录，最后校验 JAR。应用访问根路径 `/`，**不加 `/admin/`**。Ubuntu 内置识别包使用同一构建流程，服务器不需要 Node.js。
 - `mvn -Dsnapbox.web.skip=true test` 仅用于不装 Web 依赖时跑 Java 测试。不要用这个选项构建发布包；发布包应同时通过 Web 构建和 JAR 内容校验。
 - [本地启动、初始化及部署步骤](../snapbox-admin/README.md) · [管理 API](openapi-admin-v1.yaml) · [配置范围与上线验收](../docs/15-Web管理后台与运行配置.md)。
@@ -75,7 +75,7 @@ src/main/java/com/snapbox/
   config/              # Web 拦截、请求限制和错误定位
 src/main/resources/application.yml  # 环境与应用配置
 src/test/                           # 合成数据和接口、数据库回归
-database/snapbox-v1.sql               # 首版空库结构
+database/snapbox-v1.sql               # 唯一建库 SQL，仅用于空库
 ```
 
 服务端根据会话决定记录归属，不信任客户端指定的账号。图片和语音先暂存再随记录事务绑定；数据库保存媒体相对路径，并在附件行里保存 OCR/转写状态及派生文本。`/api/v1` 接口的 `X-Request-Id` 可用于定位后台日志，但不要发送真实换码凭证、令牌、OpenID 或原始上游响应。
@@ -96,6 +96,6 @@ database/snapbox-v1.sql               # 首版空库结构
 - `mvn verify` 验证 API 路由、规则、签名游标、微信适配器等；不自动请求真实微信。
 - 要运行真实 MySQL 集成测试，提供 `SNAPBOX_IT_DB_URL=jdbc:mysql://127.0.0.1:<端口>/snapbox_it_<十六进制>`（不附加连接参数）、`SNAPBOX_IT_DB_USER`、`SNAPBOX_IT_DB_PASSWORD`。测试只在全新空库加载 `database/snapbox-v1.sql`，不允许连接业务库；登录和微信送达走测试替身。测试只创建合成内容，数据库和附件均与业务环境隔离。
 - `TextApiMySqlTest` 会启动仅绑定本机的随机端口，除了原有的功能回归，还通过 TCP/HTTP 覆盖 `openapi-v1.yaml` 的全部操作并打印耗时（读接口多次采样，写接口主要验证功能）。测试不走线上域名和真实微信；[线上慢接口排查](../docs/11-开发测试与发布运维.md#5-全链路接口耗时)需另测。
-- `WebAdminMySqlTest` 另用全新空库，提供 `SNAPBOX_ADMIN_IT_DB_URL`、`SNAPBOX_ADMIN_IT_DB_USER`、`SNAPBOX_ADMIN_IT_DB_PASSWORD`（同样限制本机 `snapbox_it_<hex>`）；写入首版表、V5 和 V6 后验证真实 HTTP 会话、会话持久化与到期、统计、发布、回退和小程序兼容。不要把两个测试套件指向同一个空库。
+- `WebAdminMySqlTest` 另用全新空库，提供 `SNAPBOX_ADMIN_IT_DB_URL`、`SNAPBOX_ADMIN_IT_DB_USER`、`SNAPBOX_ADMIN_IT_DB_PASSWORD`（同样限制本机 `snapbox_it_<hex>`）；同样只运行 `database/snapbox-v1.sql`，验证真实 HTTP 会话、会话持久化与到期、统计、发布、回退和小程序兼容。不要把两个测试套件指向同一个空库。
 - 本机引擎测试：给 `SNAPBOX_IT_OCR_EXECUTABLE` 指定 Tesseract 路径，`mvn verify` 会用生成的图片实际识别。语音真实引擎测试需 FFmpeg、whisper-cli、多语言模型和合成/公开 MP3，详见[识别专项](../docs/06-内容识别与搜索.md#5-附件识别和本机引擎)。
 - `/healthz`、应用日志与数据库/文件备份必须纳入部署检查。发布前的真机与环境核对见[发布运维](../docs/11-开发测试与发布运维.md)。

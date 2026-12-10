@@ -73,7 +73,7 @@ public class AdminSettings {
             long expected=version(expectedVersion,false);
             var previous=runtime.current();
             if (previous.version()!=expected) throw RuntimeConfigService.conflict();
-            if (!runtime.storeReady()) throw new ApiProblem(HttpStatus.SERVICE_UNAVAILABLE,50320,"运行配置库未就绪，请核对 V5 迁移");
+            if (!runtime.storeReady()) throw new ApiProblem(HttpStatus.SERVICE_UNAVAILABLE,50320,"运行配置库未就绪，请核对运行配置表是否已初始化");
             if (rollback) values=runtime.historical(version(rollbackVersion,true));
             if (values==null) throw ApiProblem.badRequest("缺少配置内容");
             values=values.withSessionDefaults(previous.settings());

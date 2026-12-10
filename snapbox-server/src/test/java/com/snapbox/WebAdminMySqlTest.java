@@ -95,9 +95,8 @@ class WebAdminMySqlTest {
             assertEquals(0,tables.getInt(1),"必须提供新的空库；测试不会删除任何表");
             var base=Path.of("database");
             if (!base.toFile().isDirectory()) base=Path.of("snapbox-server","database");
-            var scripts=new ResourceDatabasePopulator(new FileSystemResource(base.resolve("snapbox-v1.sql")),
-                new FileSystemResource(base.resolve("migrations/V5__web_admin.sql")),
-                new FileSystemResource(base.resolve("migrations/V6__admin_sessions.sql")));
+            // 后台与小程序测试使用同一份正式全量 SQL。
+            var scripts=new ResourceDatabasePopulator(new FileSystemResource(base.resolve("snapbox-v1.sql")));
             scripts.setSqlScriptEncoding("UTF-8");
             scripts.populate(connection);
         }

@@ -60,7 +60,7 @@ public class AdminSessions {
     public void sweepExpired() {
         if (!accounts.enabled()) return;
         try { sessions.deleteExpired(utc(clock.instant())); }
-        catch (DataAccessException e) { log.warn("管理会话清理失败，请核对 V6 迁移和数据库连接 reason={}",e.getClass().getSimpleName()); }
+        catch (DataAccessException e) { log.warn("管理会话清理失败，请核对 sb_admin_session 表和数据库连接 reason={}",e.getClass().getSimpleName()); }
     }
 
     private static LocalDateTime utc(Instant value) {

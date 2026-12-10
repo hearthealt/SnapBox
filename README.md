@@ -33,7 +33,7 @@ snapbox-server/               Spring Boot 后端、数据库结构和 OpenAPI
 
 ## 本地启动
 
-1. **新库**：在 MySQL 8 的空库执行 [`snapbox-v1.sql`](snapbox-server/database/snapbox-v1.sql)。**已有首版库不重新导入**，按[升级说明](snapbox-server/database/README.md)核对并补齐缺少的 V2 识别列、V3 恢复回执表、V4 整理与提醒字段，保留原记录与媒体。
+1. **新库**：在 MySQL 8 的空库只执行一次 [`snapbox-v1.sql`](snapbox-server/database/snapbox-v1.sql)，包含小程序和 Web 管理后台所需结构。**已有库不重新导入**，按[升级说明](snapbox-server/database/README.md#现有环境不重复导入全量-sql)只补缺少的结构，保留原记录与媒体。
 2. 把 [`snapbox-server/.env.example`](snapbox-server/.env.example) 复制为同目录 `.env`，填写 MySQL 和真实微信登录凭据；已有 `.env` 不要覆盖。用 Java 21 在 OpenIDEA 运行 `SnapBoxApplication.java`，或在后端目录执行 `mvn spring-boot:run`。
 3. 新克隆时，把 [`snapbox-miniapp/project.config.example.json`](snapbox-miniapp/project.config.example.json) 复制为同目录的 `project.config.json`，填写与后端一致的 AppID。将 [`local-api.example.ts`](snapbox-miniapp/local-api.example.ts) 复制为 `snapbox-miniapp/miniprogram/config/local-api.ts`，再用微信开发者工具导入 `snapbox-miniapp/` 并编译；已有本机配置可沿用。手机连接电脑时见[真机局域网联调](snapbox-miniapp/README.md#真机局域网联调)。
 

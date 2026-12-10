@@ -4,7 +4,7 @@ React、TypeScript、Vite、Ant Design。后台查看真实的 MySQL 汇总，�
 
 ## 本机启动
 
-1. 先按[数据库说明](../snapbox-server/database/README.md)准备数据库，对准备好的库按顺序执行 `database/migrations/V5__web_admin.sql` 和 `database/migrations/V6__admin_sessions.sql`。已经做过 V5 的库只补 V6，不重跑首版 SQL。
+1. 先按[数据库说明](../snapbox-server/database/README.md)准备数据库，新库只执行一次 [`snapbox-v1.sql`](../snapbox-server/database/snapbox-v1.sql)，已包含后台表。已有库只补缺项；如果只有 `sb_admin_session` 未建，只执行其建表段。
 2. 在现有 `snapbox-server/.env` 增加下列设置（不要覆盖原有数据库与微信配置）：
 
    ```properties

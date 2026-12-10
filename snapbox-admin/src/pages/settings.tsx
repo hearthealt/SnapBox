@@ -135,7 +135,7 @@ function Editor({ view, owner, history, activeTab, onTabChange, onReload, onAppl
         <RefreshButton label="重新加载" disabled={sending} onClick={() => dirty ? setConfirmReload(true) : onReload()} />
       </header>
       <div className="settings-notices">
-        {!view.storeReady && <Alert type="warning" showIcon message="运行配置库不可写，请核对 V5 迁移和数据库连接。" />}
+        {!view.storeReady && <Alert type="warning" showIcon message="运行配置库不可写，请核对运行配置表和数据库连接。" />}
         {!view.readable && <Alert type="error" showIcon message="无法读取当前配置。请先修复数据库或配置后重新加载。" />}
         {view.credential === 'ERROR' && <Alert type="error" showIcon message="已发布的微信凭据无法解密。请先核对部署主密钥，或重新录入同一 AppID 的有效密钥。" />}
         {stale && <Alert type="warning" showIcon message="配置有新版本。重新加载后再编辑，以免覆盖别人的修改。" />}

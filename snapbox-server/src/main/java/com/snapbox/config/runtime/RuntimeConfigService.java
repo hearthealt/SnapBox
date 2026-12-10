@@ -93,7 +93,7 @@ public class RuntimeConfigService {
             lastReadError=null;
         } catch (DataAccessException e) {
             storeReady=false;
-            // 未做 V5 的旧库仍用部署参数；异常或已读到数据库版本时不回退到 .env。
+            // 没有运行配置表的旧库仍用部署参数；异常或已读到数据库版本时不回退到 .env。
             boolean missing=e.getMostSpecificCause() instanceof SQLException sql && sql.getErrorCode()==1146;
             if (missing && active.version()==0) active=legacy;
             else readFailure(e);
@@ -136,7 +136,7 @@ public class RuntimeConfigService {
             String action, String requestId) {
         var before=current();
         if (!storeReady) { refresh(); before=current(); }
-        if (!storeReady) throw new ApiProblem(HttpStatus.SERVICE_UNAVAILABLE,50320,"运行配置库未就绪，请核对 V5 迁移");
+        if (!storeReady) throw new ApiProblem(HttpStatus.SERVICE_UNAVAILABLE,50320,"运行配置库未就绪，请核对运行配置表是否已初始化");
         if (before.version()!=expected) throw conflict();
         if (values==null) throw ApiProblem.badRequest("缺少运行设置");
         var previous=before;

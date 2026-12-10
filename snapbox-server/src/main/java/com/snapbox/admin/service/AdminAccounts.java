@@ -59,7 +59,7 @@ public class AdminAccounts {
                 """,name,bcrypt.encode(password),now());
             log.info("首个管理员已初始化，请移除启动配置中的引导密码");
         } catch (DataAccessException e) {
-            log.warn("管理员初始化未完成，请确认 V5 已执行并可写 reason={}",e.getClass().getSimpleName());
+            log.warn("管理员初始化未完成，请确认 sb_admin_account 表已建且可写 reason={}",e.getClass().getSimpleName());
         }
     }
 

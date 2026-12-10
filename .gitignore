@@ -51,7 +51,6 @@ uploads/
 *.sql.zip
 snapbox-*.zip
 !/snapbox-server/database/snapbox-v1.sql
-!/snapbox-server/database/migrations/V*__*.sql
 
 # 本机识别引擎、模型和下载缓存：只提交说明与下载脚本。
 /snapbox-server/recognition-runtime/*

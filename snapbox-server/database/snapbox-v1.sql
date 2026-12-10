@@ -1,4 +1,4 @@
--- SnapBox 1.0.0 · MySQL 8 首版全量结构
+-- SnapBox 1.0.0 · MySQL 8 全量结构（小程序、Web 管理后台）
 -- 仅在已选中的空库执行，不用于升级、重置或导入业务数据。
 -- 库默认字符集建议使用 utf8mb4，排序规则使用 utf8mb4_0900_ai_ci。
 -- 应用运行账号与执行建表的账号分开。
@@ -17,6 +17,7 @@ CREATE TABLE `sb_user` (
   `avatar_path` varchar(180) CHARACTER SET ascii COLLATE ascii_bin DEFAULT NULL,
   PRIMARY KEY (`id`),
   UNIQUE KEY `uk_user_wechat` (`app_id`,`openid`),
+  KEY `idx_admin_user_created` (`created_at`,`id`),
   CONSTRAINT `ck_user_status` CHECK ((`status` in (_ascii'ACTIVE',_ascii'LOCKED',_ascii'PENDING_DELETION')))
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
@@ -64,6 +65,7 @@ CREATE TABLE `sb_record` (
   KEY `idx_record_purge_due` (`purge_after`,`id`),
   KEY `idx_record_reminder` (`user_id`,`status`,`deleted_at`,`remind_at`,`id`),
   KEY `idx_record_duplicate` (`user_id`,`content_digest`,`deleted_at`,`id`),
+  KEY `idx_admin_record_created` (`created_at`,`id`),
   CONSTRAINT `fk_record_user` FOREIGN KEY (`user_id`) REFERENCES `sb_user` (`id`),
   CONSTRAINT `ck_record_source` CHECK ((`source_type` in (0,1,2))),
   CONSTRAINT `ck_record_status` CHECK ((`status` in (0,1,2))),
@@ -170,13 +172,14 @@ CREATE TABLE `sb_reminder_delivery` (
   KEY `idx_reminder_due` (`status`,`remind_at`,`record_id`),
   KEY `idx_reminder_sending` (`status`,`dispatch_started_at`,`record_id`),
   KEY `idx_reminder_owner` (`user_id`,`record_id`),
+  KEY `idx_admin_reminder_finished` (`finished_at`,`status`,`wx_errcode`),
   CONSTRAINT `fk_reminder_record` FOREIGN KEY (`user_id`, `record_id`) REFERENCES `sb_record` (`user_id`, `id`) ON DELETE CASCADE,
   CONSTRAINT `ck_delivery_state` CHECK ((`target_state` in (_utf8mb4'developer',_utf8mb4'trial',_utf8mb4'formal'))),
   CONSTRAINT `ck_delivery_status` CHECK ((`status` in (_utf8mb4'PENDING',_utf8mb4'SENDING',_utf8mb4'SENT',_utf8mb4'FAILED',_utf8mb4'UNKNOWN',_utf8mb4'EXPIRED')))
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
 -- 保留已恢复备份包的回执，重复上传同一文件不会再插入记录；注销时随账号移除。
-CREATE TABLE IF NOT EXISTS `sb_backup_import` (
+CREATE TABLE `sb_backup_import` (
   `user_id` bigint NOT NULL,
   `archive_sha256` binary(32) NOT NULL,
   `records_count` int NOT NULL,
@@ -186,3 +189,66 @@ CREATE TABLE IF NOT EXISTS `sb_backup_import` (
   PRIMARY KEY (`user_id`,`archive_sha256`),
   CONSTRAINT `fk_backup_import_user` FOREIGN KEY (`user_id`) REFERENCES `sb_user` (`id`) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+
+-- Web 管理后台与运行配置（独立于小程序账号）
+CREATE TABLE sb_admin_account (
+  id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY,
+  username VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL UNIQUE,
+  password_hash VARCHAR(100) CHARACTER SET ascii NOT NULL,
+  role VARCHAR(10) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+  enabled BOOLEAN NOT NULL DEFAULT TRUE,
+  created_at DATETIME(3) NOT NULL,
+  last_login_at DATETIME(3) NULL,
+  CHECK (role IN ('OWNER','VIEWER'))
+) ENGINE=InnoDB;
+
+CREATE TABLE sb_runtime_config_revision (
+  id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY,
+  settings_json JSON NOT NULL,
+  actor_id BIGINT NOT NULL,
+  created_at DATETIME(3) NOT NULL,
+  CONSTRAINT fk_runtime_revision_actor FOREIGN KEY (actor_id) REFERENCES sb_admin_account(id)
+) ENGINE=InnoDB;
+
+CREATE TABLE sb_runtime_config (
+  id TINYINT NOT NULL PRIMARY KEY,
+  active_version BIGINT NULL,
+  CONSTRAINT ck_runtime_singleton CHECK (id = 1),
+  CONSTRAINT fk_runtime_active FOREIGN KEY (active_version) REFERENCES sb_runtime_config_revision(id)
+) ENGINE=InnoDB;
+INSERT INTO sb_runtime_config (id) VALUES (1);
+
+CREATE TABLE sb_runtime_secret (
+  id TINYINT NOT NULL PRIMARY KEY,
+  app_id VARCHAR(32) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+  credential_version BIGINT NOT NULL,
+  key_id VARCHAR(16) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+  nonce BINARY(12) NOT NULL,
+  sealed VARBINARY(128) NOT NULL,
+  CONSTRAINT fk_runtime_secret_head FOREIGN KEY (id) REFERENCES sb_runtime_config(id),
+  CONSTRAINT fk_runtime_secret_version FOREIGN KEY (credential_version) REFERENCES sb_runtime_config_revision(id)
+) ENGINE=InnoDB;
+
+CREATE TABLE sb_admin_audit (
+  id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY,
+  actor_id BIGINT NULL,
+  action VARCHAR(32) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+  outcome VARCHAR(12) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+  config_version BIGINT NULL,
+  summary VARCHAR(1000) NOT NULL,
+  request_id VARCHAR(40) CHARACTER SET ascii COLLATE ascii_bin NULL,
+  created_at DATETIME(3) NOT NULL,
+  KEY idx_admin_audit_action(action, id),
+  CONSTRAINT fk_admin_audit_actor FOREIGN KEY (actor_id) REFERENCES sb_admin_account(id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+-- 管理台登录会话：只存令牌摘要，不与小程序会话混用。
+CREATE TABLE sb_admin_session (
+  token_digest BINARY(32) NOT NULL PRIMARY KEY,
+  admin_id BIGINT NOT NULL,
+  created_at DATETIME(3) NOT NULL,
+  expires_at DATETIME(3) NOT NULL,
+  KEY idx_admin_session_account (admin_id),
+  KEY idx_admin_session_expiry (expires_at),
+  CONSTRAINT fk_admin_session_admin FOREIGN KEY (admin_id) REFERENCES sb_admin_account(id) ON DELETE CASCADE
+) ENGINE=InnoDB;
