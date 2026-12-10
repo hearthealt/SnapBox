@@ -55,7 +55,7 @@ Windows 资源不能在 Linux 上运行；Ubuntu 部署使用下节的包。对�
 
 ## 构建 Ubuntu 24.04 x64 内置 JAR
 
-**入口一：GitHub Actions。** 将后端或打包配置的改动推送到 `main` 时，[Linux 打包工作流](../../.github/workflows/package-linux-x64.yml)自动触发；也可从 **Actions → 打包 Ubuntu x64 内置识别 JAR → Run workflow** 手动重跑。工作流在 Ubuntu 24.04 x64 安装构建依赖、准备并校验模型，执行真实 OCR／转写测试后上传 `snapbox-ubuntu-24.04-x64` 产物。构建不需要生产服务器的 `.env`、MySQL 或 SSH 凭据。
+**入口一：GitHub Actions。** 将后端或打包配置的改动推送到 `main` 时，[Linux 打包工作流](../../.github/workflows/package-linux-x64.yml)自动触发；也可从 **Actions → 打包 Ubuntu x64 内置识别 JAR → Run workflow** 手动重跑。工作流在 Ubuntu 24.04 x64 安装构建依赖、准备并校验模型，执行真实 OCR／转写测试后保留 `snapbox-ubuntu-24.04-x64-<版本>` 产物；每次打包版本不同（如 `1.0.0-build.52.1`）。构建不需要生产服务器的 `.env`、MySQL 或 SSH 凭据。可另外开启 [打包成功后通过 SSH 自动上传](../deploy/ubuntu-24.04-x64/README.md)，不影响运行中的服务。
 
 **入口二：自己的 Ubuntu 24.04 x64 构建机**（包括符合条件的 WSL）。建议用构建机，不在生产服务器安装编译器。从仓库根目录执行：
 
@@ -77,8 +77,8 @@ bash snapbox-server/tools/package-recognition-linux.sh
 
 ## 部署 Ubuntu 24.04 x64 内置 JAR
 
-1. 目标服务器准备 Java 21 x64、可访问的 MySQL 和私有媒体目录。将 `snapbox-server-1.0.0-linux-x64.jar` 与服务器自己的 `.env` 放在同一运行目录；不要复制 Windows 的 `recognition-runtime/` 或 `.env` 中的旧引擎路径。若启用 `prod`，按[后端说明](../README.md)配置 `SNAPBOX_CURSOR_SECRET`。
-2. 在此目录运行 `java -jar snapbox-server-1.0.0-linux-x64.jar`。`systemd` 要把 `WorkingDirectory` 指向这里。引擎首次自动解包到 `.snapbox-recognition/linux-x64-<SHA256>/`；服务器不下载引擎，也不用另外安装 Tesseract、FFmpeg 或 Whisper。应用账号必须有缓存目录写入、执行权限，缓存不要放在 `noexec` 文件系统或公开媒体目录。
+1. 目标服务器准备 Java 21 x64、可访问的 MySQL 和私有媒体目录。将选定的 `snapbox-server-<版本>-linux-x64.jar` 与服务器自己的 `.env` 放在同一运行目录；不要复制 Windows 的 `recognition-runtime/` 或 `.env` 中的旧引擎路径。若启用 `prod`，按[后端说明](../README.md)配置 `SNAPBOX_CURSOR_SECRET`。
+2. 在此目录运行 `java -jar snapbox-server-1.0.0-linux-x64.jar`（将示例文件名替换为实际版本）。`systemd` 要把 `WorkingDirectory` 指向这里。引擎首次自动解包到 `.snapbox-recognition/linux-x64-<SHA256>/`；服务器不下载引擎，也不用另外安装 Tesseract、FFmpeg 或 Whisper。应用账号必须有缓存目录写入、执行权限，缓存不要放在 `noexec` 文件系统或公开媒体目录。
 3. 启动日志应出现 `platform=linux-x64` 的「内置识别引擎已就绪」。`/healthz` 为 `UP` 后，用测试图片和录音验证两种附件识别；仅健康检查不验证识别。该包以 Ubuntu 24.04 x64 构建，依赖目标系统 glibc，不用于 ARM64 或承诺兼容其他发行版。
 
 macOS、其他 Linux 发行版或其他架构可以运行普通 JAR，使用各自的本机引擎和同一个兼容模型。

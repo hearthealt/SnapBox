@@ -11,6 +11,8 @@ on:
       - 'snapbox-server/tools/build-web.mjs'
       - 'snapbox-server/src/**'
       - 'snapbox-server/tools/package-recognition-linux.sh'
+      - 'snapbox-server/tools/ci-build-version.py'
+      - 'snapbox-server/tools/upload-linux-jar.sh'
       - 'snapbox-server/recognition-runtime/THIRD-PARTY-NOTICES.md'
   workflow_dispatch:
 
@@ -21,8 +23,12 @@ jobs:
   build:
     runs-on: ubuntu-24.04
     timeout-minutes: 35
+    outputs:
+      version: ${{ steps.version.outputs.version }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: '22.18.0'
@@ -30,16 +36,45 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends openjdk-21-jdk-headless maven git build-essential cmake curl ca-certificates ffmpeg tesseract-ocr tesseract-ocr-chi-sim tesseract-ocr-eng zip unzip python3 fonts-dejavu-core
+      - name: 为本次打包生成版本号
+        id: version
+        run: python3 snapbox-server/tools/ci-build-version.py snapbox-server/pom.xml
       - name: 打包并测试实际 OCR 和语音转写
         env:
           JAVA_HOME: /usr/lib/jvm/java-21-openjdk-amd64
         run: bash snapbox-server/tools/package-recognition-linux.sh
-      - name: 上传 JAR 与校验文件
+      - name: 保留本次版本的 JAR 和校验文件到 GitHub
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: snapbox-ubuntu-24.04-x64
+          name: snapbox-ubuntu-24.04-x64-${{ steps.version.outputs.version }}
           path: |
-            snapbox-server/target/bundled-linux-x64/snapbox-server-*-linux-x64.jar
-            snapbox-server/target/bundled-linux-x64/snapbox-server-*-linux-x64.jar.sha256
+            snapbox-server/target/bundled-linux-x64/snapbox-server-${{ steps.version.outputs.version }}-linux-x64.jar
+            snapbox-server/target/bundled-linux-x64/snapbox-server-${{ steps.version.outputs.version }}-linux-x64.jar.sha256
           if-no-files-found: error
           compression-level: 0
+
+  upload:
+    name: SSH 上传到 Ubuntu（不部署）
+    needs: build
+    if: ${{ github.ref == 'refs/heads/main' && vars.SNAPBOX_UPLOAD_ENABLED == 'true' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    environment: snapbox-upload
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: snapbox-ubuntu-24.04-x64-${{ needs.build.outputs.version }}
+          path: ${{ runner.temp }}/snapbox-artifact
+      - name: 上传并核对 SHA-256
+        env:
+          SNAPBOX_BUILD_VERSION: ${{ needs.build.outputs.version }}
+          SNAPBOX_SSH_HOST: ${{ secrets.SNAPBOX_SSH_HOST }}
+          SNAPBOX_SSH_PORT: ${{ secrets.SNAPBOX_SSH_PORT }}
+          SNAPBOX_SSH_USER: ${{ secrets.SNAPBOX_SSH_USER }}
+          SNAPBOX_SSH_PRIVATE_KEY: ${{ secrets.SNAPBOX_SSH_PRIVATE_KEY }}
+          SNAPBOX_SSH_KNOWN_HOSTS: ${{ secrets.SNAPBOX_SSH_KNOWN_HOSTS }}
+          SNAPBOX_UPLOAD_DIR: ${{ secrets.SNAPBOX_UPLOAD_DIR }}
+        run: bash snapbox-server/tools/upload-linux-jar.sh "$RUNNER_TEMP/snapbox-artifact"
