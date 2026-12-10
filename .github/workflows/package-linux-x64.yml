@@ -26,12 +26,13 @@ jobs:
     outputs:
       version: ${{ steps.version.outputs.version }}
     steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '22.18.0'
+          package-manager-cache: false
       - name: 安装 Ubuntu 构建依赖
         run: |
           sudo apt-get update
@@ -44,7 +45,7 @@ jobs:
           JAVA_HOME: /usr/lib/jvm/java-21-openjdk-amd64
         run: bash snapbox-server/tools/package-recognition-linux.sh
       - name: 保留本次版本的 JAR 和校验文件到 GitHub
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: snapbox-ubuntu-24.04-x64-${{ steps.version.outputs.version }}
           path: |
@@ -52,6 +53,7 @@ jobs:
             snapbox-server/target/bundled-linux-x64/snapbox-server-${{ steps.version.outputs.version }}-linux-x64.jar.sha256
           if-no-files-found: error
           compression-level: 0
+          archive: true
 
   upload:
     name: SSH 上传到 Ubuntu（不部署）
@@ -61,13 +63,14 @@ jobs:
     timeout-minutes: 25
     environment: snapbox-upload
     steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: snapbox-ubuntu-24.04-x64-${{ needs.build.outputs.version }}
           path: ${{ runner.temp }}/snapbox-artifact
+          skip-decompress: false
       - name: 上传并核对 SHA-256
         env:
           SNAPBOX_BUILD_VERSION: ${{ needs.build.outputs.version }}
