@@ -66,7 +66,7 @@ rows.forEach(([title,body,type,status,star,tag,images=0,remind=0,trash=false],i)
   const SQLDate='TIMESTAMPADD(HOUR,-'+(i*5+1)+',UTC_TIMESTAMP(3))';
   const at=remind?'TIMESTAMPADD(DAY,'+remind+',UTC_TIMESTAMP(3))':'NULL';
   queries.push('INSERT INTO sb_record(user_id,title,content,note,content_type,source_type,status,is_favorite,zone_id,created_at,updated_at,remind_at,deleted_at,purge_after) VALUES(@seed,'
-    +text('测试｜'+title)+','+text(body)+','+text(mark+' 可在联调结束后删除。')+','+type+','+(images?2:0)+','+status+','+star+",'Asia/Shanghai',"+SQLDate+','+SQLDate+','+at+','+(trash?'UTC_TIMESTAMP(3),TIMESTAMPADD(DAY,30,UTC_TIMESTAMP(3))':'NULL,NULL')+');',
+    +text('测试｜'+title)+','+text(body)+','+text(mark+' 可在联调结束后删除。')+','+type+','+(images?1:0)+','+status+','+star+",'Asia/Shanghai',"+SQLDate+','+SQLDate+','+at+','+(trash?'UTC_TIMESTAMP(3),TIMESTAMPADD(DAY,30,UTC_TIMESTAMP(3))':'NULL,NULL')+');',
     'SET @record=LAST_INSERT_ID();', 'INSERT INTO sb_record_tag(user_id,record_id,tag_id) SELECT @seed,@record,id FROM sb_tag WHERE user_id=@seed AND name='+text(tags[tag])+';');
   for(let j=0;j<images;j++) {
     const creationDate=new Date(Date.now()-(i*5+1)*3600_000), full=png(720,480,i+j),thumb=png(360,240,i+j);

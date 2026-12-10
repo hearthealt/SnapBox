@@ -27,7 +27,8 @@ public class AdminData {
     private static final ZoneId ZONE=ZoneId.of("Asia/Shanghai");
     private static final LocalDateTime FIRST=LocalDateTime.of(1970,1,1,0,0);
     private static final Set<String> USER_STATUS=Set.of("ACTIVE","LOCKED","PENDING_DELETION");
-    private static final Set<String> AUDIT_ACTIONS=Set.of("LOGIN","LOGOUT","REAUTH","VERIFY_WECHAT","PUBLISH_CONFIG","ROLLBACK_CONFIG");
+    private static final Set<String> AUDIT_ACTIONS=Set.of("LOGIN","LOGOUT","REAUTH","VERIFY_WECHAT","PUBLISH_CONFIG","ROLLBACK_CONFIG",
+        AdminRecords.VIEW_RECORDS,AdminRecords.VIEW_RECORD,AdminRecords.VIEW_ATTACHMENT);
     private final AdminStatsMapper queries;
     private final HealthService health;
     private final LocalMediaText engines;
@@ -35,8 +36,9 @@ public class AdminData {
     private final Clock clock;
 
     public record Day(String date,long users,long records) {}
+    public record CollectionActivity(long savingUsers,List<Count> sources) {}
     public record Overview(long users,long newUsers,long newRecords,long records,long images,long voices,long queued,
-        long failedReminders,String zone,List<Day> days) {}
+        long failedReminders,String zone,List<Day> days,CollectionActivity activity) {}
     public record Storage(List<Count> records,List<Count> sources,List<Media> media,Disk disk) {}
     public record Operations(boolean dbUp,Disk disk,boolean ocr,boolean voice,List<Job> jobs,List<Count> reminders,
         List<Count> failures,String sampledAt) {}
@@ -50,14 +52,16 @@ public class AdminData {
         LocalDate today=LocalDate.now(clock.withZone(ZONE));
         LocalDate first=today.minusDays(days-1L);
         var start=utc(first);
-        var users=series(queries.userDays(start)); var records=series(queries.recordDays(start));
+        var stop=utc(today.plusDays(1));
+        var usage=queries.recordUsage(start,stop);
+        var users=series(queries.userDays(start,stop)); var records=series(usage.days());
         var points=first.datesUntil(today.plusDays(1)).map(d->{
             String date=d.toString(); return new Day(date,users.applyAsLong(date),records.applyAsLong(date));
         }).toList();
         var files=queries.media(FIRST);
         return new Overview(queries.users(),points.stream().mapToLong(Day::users).sum(),points.stream().mapToLong(Day::records).sum(),
             queries.records(),mediaCount(files,"image"),mediaCount(files,"voice"),queries.queued(),
-            queries.reminderFailures(start,utc(today.plusDays(1))),ZONE.getId(),points);
+            queries.reminderFailures(start,stop),ZONE.getId(),points,new CollectionActivity(usage.savingUsers(),usage.sources()));
     }
     public Storage storage(int days) {
         if (!Set.of(0,7,30,90,365).contains(days)) throw ApiProblem.badRequest("占用范围只支持全部、近 7、30、90 或 365 天");

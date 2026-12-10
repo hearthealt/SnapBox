@@ -9,10 +9,12 @@ const OperationsPage = lazy(() => import('./pages/data').then(m => ({ default: m
 const UsersPage = lazy(() => import('./pages/tables').then(m => ({ default: m.UsersPage })));
 const AuditPage = lazy(() => import('./pages/tables').then(m => ({ default: m.AuditPage })));
 const SettingsPage = lazy(() => import('./pages/settings').then(m => ({ default: m.SettingsPage })));
+const RecordsPage = lazy(() => import('./pages/records').then(m => ({ default: m.RecordsPage })));
 
-const nav: { title: string; items: { path: string; label: string; icon: IconName }[] }[] = [
+const nav: { title: string; items: { path: string; label: string; icon: IconName; ownerOnly?: boolean }[] }[] = [
   { title: '数据', items: [
     { path: '/', label: '总览', icon: 'overview' }, { path: '/users', label: '用户', icon: 'users' },
+    { path: '/records', label: '收纳明细', icon: 'records', ownerOnly: true },
     { path: '/storage', label: '收纳与占用', icon: 'storage' },
   ] },
   { title: '系统', items: [
@@ -72,6 +74,7 @@ export function ConsoleApp() {
     <Route element={user ? <Shell user={user} onLogout={onLogout} /> : <SignInRedirect />}>
       <Route index element={<OverviewPage />} />
       <Route path="users" element={<UsersPage owner={user?.role === 'OWNER'} />} />
+      <Route path="records" element={user?.role === 'OWNER' ? <RecordsPage /> : <Navigate to="/" replace />} />
       <Route path="storage" element={<StoragePage />} />
       <Route path="operations" element={<OperationsPage />} />
       <Route path="settings" element={<SettingsPage owner={user?.role === 'OWNER'} />} />
@@ -94,23 +97,24 @@ type LoginFields = { username: string; password: string };
 function Login({ expired, onSignedIn }: { expired: boolean; onSignedIn: (operator: Operator) => void }) {
   useEffect(() => { document.title = '管理员登录 | SnapBox'; }, []);
   const [form] = Form.useForm<LoginFields>();
+  const { message } = App.useApp();
   const [pending, setPending] = useState(false);
-  const [error, setError] = useState('');
   async function submit(fields: LoginFields) {
     if (pending) return;
-    setPending(true); setError('');
+    setPending(true);
     try {
       const result = await request<{ user: Operator; csrfToken: string }>('/auth/login', { body: fields });
       form.resetFields(['password']); setCsrf(result.csrfToken); onSignedIn(result.user);
     } catch (e) {
-      form.resetFields(['password']); setError(statusText(e));
+      form.resetFields(['password']);
+      void message.error({ key: 'admin-session', content: statusText(e), duration: 4 });
     } finally { setPending(false); }
   }
   return <main className="login-page">
     <div className="login-frame">
       <div className="login-identity"><Brand large /><StorageIllustration /></div>
       <section className="login-panel" aria-label="管理员登录">
-        {(error || expired) && <Alert type={error ? 'error' : 'info'} showIcon message={error || '会话已过期，请重新登录。'} />}
+        {expired && <Alert type="info" showIcon message="会话已过期，请重新登录。" />}
         <Form layout="vertical" requiredMark={false} form={form} onFinish={submit} disabled={pending}>
           <Form.Item name="username" label="账号" rules={[{ required: true, message: '请输入管理员账号' }]}>
             <Input autoComplete="username" maxLength={64} autoFocus />
@@ -125,11 +129,11 @@ function Login({ expired, onSignedIn }: { expired: boolean; onSignedIn: (operato
   </main>;
 }
 
-function Navigation({ compact = false, onClick }: { compact?: boolean; onClick?: () => void }) {
+function Navigation({ owner, compact = false, onClick }: { owner: boolean; compact?: boolean; onClick?: () => void }) {
   return <nav className={`navigation${compact ? ' navigation--compact' : ''}`} aria-label="管理导航">
     {nav.map(group => <section key={group.title} aria-label={group.title}>
       {!compact && <div className="nav-section">{group.title}</div>}
-      {group.items.map(item => {
+      {group.items.filter(item => !item.ownerOnly || owner).map(item => {
         const link = <NavLink key={item.path} to={item.path} end={item.path === '/'} onClick={onClick}
           aria-label={compact ? item.label : undefined}>
           <Icon name={item.icon} />{!compact && <span>{item.label}</span>}
@@ -174,7 +178,7 @@ function Shell({ user, onLogout }: { user: Operator; onLogout: () => void }) {
     <a className="skip-link" href="#main-content">跳到内容</a>
     <aside id="desktop-sidebar" className="sidebar">
       <Link to="/" className="sidebar-brand" aria-label="SnapBox 总览"><Brand markOnly={collapsed} /></Link>
-      <Navigation compact={collapsed} />
+      <Navigation owner={user.role === 'OWNER'} compact={collapsed} />
     </aside>
     <header className="topbar">
       <div className="topbar-inner">
@@ -202,7 +206,7 @@ function Shell({ user, onLogout }: { user: Operator; onLogout: () => void }) {
     </header>
     <Drawer title={<Brand />} placement="left" width="min(264px, 88vw)" open={drawer} onClose={() => setDrawer(false)}
       styles={{ body: { padding: 10 } }}>
-      <Navigation onClick={() => setDrawer(false)} />
+      <Navigation owner={user.role === 'OWNER'} onClick={() => setDrawer(false)} />
     </Drawer>
     <main id="main-content" className="main-content" aria-labelledby="active-page" tabIndex={-1}>
       <Suspense fallback={<div className="result-loading"><Spin aria-label="正在打开页面" /></div>}><Outlet /></Suspense>

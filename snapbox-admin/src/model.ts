@@ -14,16 +14,47 @@ export type Revision = { version: string; settings: Settings; operator: string; 
 export type Page<T> = { items: T[]; total: number; page: number; size: number };
 export type UserRow = { id: string; nickname?: string | null; hasAvatar?: boolean; status: string;
   createdAt: string; lastLoginAt: string | null; records: number; bytes: number };
+export type RecordRow = { id: string; title: string; nickname: string | null; contentType: number;
+  source: 'text' | 'image' | 'voice'; status: 'ACTIVE' | 'DONE' | 'ARCHIVED' | 'TRASH'; favorite: boolean; createdAt: string };
+export type RecordAttachment = { id: string; kind: 'image' | 'voice'; bytes: number; width: number; height: number;
+  durationMs: number; hasThumbnail: boolean; textStatus: string; extractedText: string | null };
+export type RecordDetail = { record: RecordRow; content: string | null; note: string | null;
+  recognizedData: Record<string, unknown> | null; recognitionOverride: Record<string, unknown> | null;
+  zoneId: string; updatedAt: string; deletedAt: string | null; purgeAfter: string | null; remindAt: string | null;
+  reminderRepeat: string; reminderZone: string | null; deliveryStatus: string | null; tags: string[]; attachments: RecordAttachment[] };
 export type Count = { label: string; count: number };
 export type AuditRow = { id: string; operator: string | null; action: string; outcome: string; version: string | null;
   summary: string; requestId: string | null; createdAt: string };
+export type CollectionActivity = { savingUsers: number; sources: Count[] };
 export type Overview = { users: number; newUsers: number; newRecords: number; records: number; images: number;
   voices: number; queued: number; failedReminders: number; zone: string;
-  days: { date: string; users: number; records: number }[] };
+  days: { date: string; users: number; records: number }[]; activity?: CollectionActivity };
+
+export function collectionShares(sources: Count[]) {
+  const rows = (['text', 'image', 'voice'] as const).map(label => ({
+    label, count: sources.find(source => source.label === label)?.count ?? 0,
+  }));
+  const total = rows.reduce((sum, { count }) => sum + count, 0);
+  return rows.map(row => ({ ...row, share: total ? row.count / total : 0 }));
+}
 export type Storage = { records: Count[]; sources: Count[]; media: {kind: string; count: number; bytes: number}[];
   disk: {total: number; usable: number} | null };
 export type Operations = { dbUp: boolean; disk: Storage['disk']; ocr: boolean; voice: boolean;
   jobs: {kind: string; status: string; count: number}[]; reminders: Count[]; failures: Count[]; sampledAt: string };
+
+export function recognitionCounts(jobs: Operations['jobs']) {
+  const rows = new Map<string, { status: string; image: number; voice: number }>();
+  // 每个状态并排对比图片和录音；没有返回的组合表示该类任务数为零。
+  for (const { kind, status, count } of jobs) {
+    if (kind !== 'image' && kind !== 'voice') continue;
+    const row = rows.get(status) ?? { status, image: 0, voice: 0 };
+    row[kind] += count;
+    rows.set(status, row);
+  }
+  const order = ['PENDING', 'RUNNING', 'READY', 'EMPTY', 'FAILED'];
+  const rank = (status: string) => order.includes(status) ? order.indexOf(status) : order.length;
+  return [...rows.values()].sort((a, b) => rank(a.status) - rank(b.status));
+}
 
 export const settingsLabels: Record<keyof Settings, string> = {
   loginEnabled: '允许微信登录', registrationEnabled: '开放新用户注册',

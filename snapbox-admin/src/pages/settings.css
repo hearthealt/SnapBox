@@ -1,0 +1,99 @@
+.settings-sheet { container: runtime-settings / inline-size; }
+.config-state { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 51px;
+  padding: 8px var(--panel-pad); background: var(--nav-bg); border-bottom: 1px solid var(--rule); border-radius: 11px 11px 0 0; }
+.config-state-text { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 8px; min-width: 0; }
+.config-state-text strong { font-size: 13px; font-weight: 680; }
+.config-state-icon { display: grid; place-items: center; flex: none; width: 28px; height: 28px; border-radius: 6px; color: var(--accent); background: var(--accent-soft); }
+.config-state-icon .icon { font-size: 15px; }
+.config-state > .ant-btn { flex: none; width: 34px; height: 34px; }
+.settings-meta { color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
+.settings-notices { display: grid; gap: 6px; padding: 8px var(--panel-pad) 0; }
+.settings-notices:empty { display: none; }
+
+/* 同一份草稿按任务分组；两组铺满内容区，变窄时按顺序向下排列。 */
+.settings-tabs, .settings-tabs .ant-tabs-content-holder { min-width: 0; }
+.settings-sheet .settings-tabs > .ant-tabs-nav { margin: 0; padding-inline: var(--panel-pad); }
+.settings-tabs > .ant-tabs-nav::before { border-bottom-color: var(--rule); }
+.settings-tabs > .ant-tabs-nav .ant-tabs-tab { padding: 0; }
+.settings-tabs .settings-tab-label { position: relative; display: flex; align-items: center; justify-content: center; gap: 6px;
+  min-width: 44px; min-height: 42px; padding: 0 10px; color: var(--muted); font-size: 13px; }
+.settings-tabs .ant-tabs-tab .settings-tab-label > .icon.anticon { margin-inline: 0; font-size: 15px; }
+.settings-tab-short { display: none; }
+.settings-tabs .ant-tabs-tab-active .settings-tab-label { color: var(--accent); background: #f4f6ff; font-weight: 650; }
+.settings-pane { min-width: 0; padding: 12px var(--panel-pad); }
+.settings-groups { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; }
+.settings-groups--single { max-width: 535px; }
+.settings-group { min-width: 0; border: 1px solid var(--line); border-radius: 8px; }
+.settings-group-head { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 3px 8px;
+  min-height: 38px; padding: 6px 11px; border-bottom: 1px solid var(--rule); border-radius: 7px 7px 0 0; background: #f5f7fb; }
+.settings-group-head h2 { margin: 0; color: var(--ink); font-size: 13px; font-weight: 700; line-height: 1.4; }
+.settings-group-body { padding-inline: 11px; min-width: 0; }
+.setting-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 48px; padding: 6px 0; }
+.setting-row > .ant-switch { flex: none; }
+.setting-label { display: flex; align-items: center; flex-wrap: wrap; gap: 3px 8px; min-width: 0; font-size: 13px; }
+.setting-label b { font-weight: 630; overflow-wrap: anywhere; }
+.settings-group-body > * + * { border-top: 1px solid var(--rule); }
+.settings-controls { display: grid; gap: 8px; padding: 8px 0 11px; min-width: 0; }
+.settings-pane .setting-field.ant-form-item { min-width: 0; margin: 0; }
+.settings-pane .setting-field .ant-form-item-label { padding: 0 0 4px; }
+.settings-pane .setting-field .ant-form-item-label > label { height: auto; color: var(--ink); font-size: 13px; font-weight: 630; white-space: normal; }
+.settings-pane .setting-field .ant-form-item-control { min-width: 0; overflow-wrap: anywhere; }
+.settings-pane .settings-bound-id { background: var(--nav-bg); }
+.settings-pane :is(.ant-input-disabled, .ant-input-number-disabled .ant-input-number-input) { color: var(--muted); }
+.settings-pane .setting-number { padding: 6px 0; }
+.setting-number .ant-form-item-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 130px); align-items: center; gap: 8px; min-height: 35px; }
+.settings-pane .setting-number .ant-form-item-label { min-width: 0; padding: 0; text-align: start; }
+.setting-number .ant-form-item-label > label::after { display: none; }
+.setting-number .ant-input-number-affix-wrapper { width: 100%; min-width: 0; }
+.setting-number .ant-input-number { width: 100%; min-width: 0; }
+.setting-number .ant-input-number-suffix { color: var(--muted); font-size: 12px; }
+.settings-warning { color: var(--warning); font-size: 12px; overflow-wrap: anywhere; margin: 0; }
+
+.settings-verification { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 10px; min-width: 0; margin-top: 10px; }
+.settings-check-info { display: flex; align-items: baseline; flex-wrap: wrap; flex: 1 1 230px; gap: 3px 8px; min-width: 0;
+  color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
+.settings-check-info > :last-child { color: var(--ink); }
+.settings-verification .ant-alert { flex: 1 1 230px; min-width: 0; padding: 6px 10px; }
+.settings-verification > .ant-btn { margin-inline-start: auto; }
+.settings-footer { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 6px 10px;
+  padding: 8px var(--panel-pad); border-top: 1px solid var(--rule); border-radius: 0 0 11px 11px; background: var(--nav-bg); }
+.save-actions { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 6px; max-width: 100%; margin-inline-start: auto; }
+.settings-history--draft .table-footer--list { border-radius: 0; }
+.settings-history .ant-btn.history-action { padding-inline: 4px; }
+@container runtime-settings (min-width: 675px) {
+  .settings-groups { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+  .settings-groups--single { grid-template-columns: minmax(0, 1fr); }
+  .settings-footer:not(.settings-footer--history) { position: sticky; bottom: 0; z-index: 2; }
+}
+@container runtime-settings (max-width: 560px) {
+  .settings-tabs .settings-tab-label { padding-inline: 7px; }
+  .settings-tabs .settings-tab-label .icon { display: none; }
+}
+@container runtime-settings (max-width: 432px) {
+  /* 手机上也直接显示全部入口，保留完整名称供读屏软件使用。 */
+  .settings-tabs .settings-tab-full { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .settings-tabs .settings-tab-short { display: inline; }
+}
+
+.settings-dialog .ant-modal-content { padding: 14px var(--panel-pad); }
+.settings-dialog .ant-modal-close { top: 8px; inset-inline-end: 8px; }
+.settings-dialog .ant-modal-header { margin-bottom: 10px; }
+.settings-dialog :is(.ant-alert, p) { margin: 0 0 9px; }
+.settings-dialog p { color: var(--muted); overflow-wrap: anywhere; }
+.settings-diff { margin: 0 0 12px; max-height: 255px; overflow: auto; border: 1px solid var(--line); border-radius: 7px; }
+.settings-diff:empty { display: none; }
+.settings-diff > div { display: grid; grid-template-columns: minmax(78px, 38%) minmax(0, 1fr); align-items: baseline; gap: 7px;
+  min-height: 38px; padding: 7px 9px; font-size: 13px; }
+.settings-diff > div + div { border-top: 1px solid var(--rule); }
+.settings-diff dt { color: var(--ink); font-weight: 630; overflow-wrap: anywhere; }
+.settings-diff dd { margin: 0; min-width: 0; color: var(--muted); overflow-wrap: anywhere; }
+.settings-diff-value { display: flex; align-items: baseline; flex-wrap: wrap; gap: 2px 6px; }
+.settings-diff-value > :is(span, b) { min-width: 0; max-width: 100%; }
+.settings-diff-value .icon { font-size: 11px; }
+.settings-diff-value b { color: var(--accent); font-weight: 650; }
+@media (max-width: 480px) {
+  .settings-diff > .settings-diff-template { grid-template-columns: minmax(0, 1fr); gap: 3px; }
+}
+.password-check { display: grid; gap: 5px; min-width: 0; color: var(--ink); font-size: 13px; font-weight: 630; }
+.settings-dialog .ant-modal-footer { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 6px; margin-top: 12px; }
+.settings-dialog .ant-modal-footer > .ant-btn + .ant-btn { margin-inline-start: 0; }

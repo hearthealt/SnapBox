@@ -54,8 +54,9 @@ java -jar target/snapbox-server-1.0.0.jar
 ## Web 管理台与一体打包
 
 - 新库执行全量 SQL 后已包含后台表，已有库先按[升级说明](database/README.md#现有环境不重复导入全量-sql)核对后台表。在运行目录 `.env` 设置 `SNAPBOX_ADMIN_ENABLED=true` 并初始化管理员。HTTP 联调时仅本机设置 `SNAPBOX_ADMIN_COOKIE_SECURE=false`；线上使用 HTTPS 和访问限制。
-- 构建机安装 Node.js 22.18+ 和 npm，执行 `mvn clean package`。Maven 先清理并构建 `../snapbox-admin`，再把入口及资源复制到 `src/main/resources/static/` 根目录，最后校验 JAR。应用访问根路径 `/`，**不加 `/admin/`**。Ubuntu 内置识别包使用同一构建流程，服务器不需要 Node.js。
-- `mvn -Dsnapbox.web.skip=true test` 仅用于不装 Web 依赖时跑 Java 测试。不要用这个选项构建发布包；发布包应同时通过 Web 构建和 JAR 内容校验。
+- IDEA 直接启动、`mvn spring-boot:run` 和 `mvn test` 都不会构建 Web，无需安装 Node.js 或设置跳过参数。开发管理台时另开终端启动 Vite。
+- 发布打包时在构建机安装 Node.js 22.18+ 和 npm，再执行 `mvn clean package`。Maven 在 `prepare-package` 清理并构建 `../snapbox-admin`，把新产物同步到源码及本次 Maven 输出的 `static/` 根目录，最后校验 JAR。应用访问根路径 `/`，**不加 `/admin/`**。Ubuntu 内置识别包沿用同一流程，服务器运行时不需要 Node.js。
+- 发布包不要设置 `-Dsnapbox.web.skip=true`，以免跳过 Web 构建和 JAR 内容校验。
 - [本地启动、初始化及部署步骤](../snapbox-admin/README.md) · [管理 API](openapi-admin-v1.yaml) · [配置范围与上线验收](../docs/15-Web管理后台与运行配置.md)。
 
 ## 后端分层

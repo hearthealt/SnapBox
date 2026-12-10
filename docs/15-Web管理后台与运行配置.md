@@ -4,7 +4,7 @@
 
 ## 1. 要解决的问题
 
-- **看数据**：知道有多少用户和收纳、图片与语音占多少空间、OCR 和转写是否积压、微信通知为什么失败。先看统计和状态，不需要日常查看用户原文或附件。
+- **看数据**：总览看用户、收纳趋势和运行状态；需要排查问题时，管理者可单独进入「收纳明细」查看各账号有权保留的记录和附件。汇总页面不查询私人内容。
 - **改运行开关**：用网页开关控制微信登录、新用户注册和部分业务能力；明确「发布的配置」何时在后端生效。
 - **管微信凭据**：能在 Web 上绑定 AppID、替换同一 AppID 的 AppSecret、检查连通性。线上已有用户的 AppID 不能当作普通偏好项随意切换。
 - **兼容首版**：当前 `/api/v1/`、用户表和媒体路径不改含义，首次升级不重建库。管理员没有模拟用户登录、批量导出私人内容、改数据库连接或执行任意命令的入口。
@@ -13,7 +13,7 @@
 
 | 层 | 选型与理由 |
 |---|---|
-| Web 前端 | 新建 `snapbox-admin/`，用 **React + TypeScript + Vite + Ant Design（React 版，`antd`）+ React Router**。用户和审计列表用 `Table`，设置用 `Form`、`Switch`，发布前用 `Modal` 展示差异；不套 Ant Design Pro 模板。用一层 `fetch` 客户端统一处理会话、CSRF、错误和请求编号。 |
+| Web 前端 | 新建 `snapbox-admin/`，用 **React + TypeScript + Vite + Ant Design（React 版，`antd`）+ React Router**。用户和收纳列表在窄屏自动重排，收纳使用 `Drawer` 读详情；设置用 `Form`、`Switch`，发布前用 `Modal` 展示差异。不套 Ant Design Pro 模板，用一层 `fetch` 客户端统一处理会话、CSRF、错误和请求编号。 |
 | 图表 | 首版用轻量 SVG 绘制用户和收纳新增趋势，支持按日期查看数值；不额外引入图表依赖。统计口径和时间区间与图表一起显示。 |
 | 管理接口 | 在 `snapbox-server/` 新增 `/admin-api/v1/`，通过独立的 MySQL 管理会话、HttpOnly Cookie 和 MVC 拦截器校验身份与 CSRF，密码使用 Spring Security Crypto 的 BCrypt；查询按 Controller、Service 和 Mapper 分层。沿用项目的 JSON 返回结构和请求编号，不复用小程序的 Bearer 登录。依赖版本由 Spring Boot 管理。建议只向可信网络开放，生产发布前对运行依赖做安全基线检查。 |
 | 数据及配置 | 复用 MySQL 8，新增管理员、管理会话、运行配置及版本、操作审计表。单实例用内存中的当前配置快照；不为一组设置新增 Redis、Nacos、Spring Cloud 或消息队列。 |
@@ -24,20 +24,20 @@
 
 ```text
 snapbox-admin/dist/                            # Vite 构建输出
-  → snapbox-server/src/main/resources/static/  # 复制 dist 内的文件
-  → Maven 输出目录下的 static/                # 随后端资源处理入包
-  → JAR 内 BOOT-INF/classes/static/           # Spring Boot 提供页面
+  ├─→ snapbox-server/src/main/resources/static/ # 同步本次静态产物
+  └─→ Maven 输出目录下的 static/                # 打包准备阶段同步
+        → JAR 内 BOOT-INF/classes/static/        # Spring Boot 提供页面
 ```
 
 `index.html` 和 `assets/` 直接放在 `static/` 根目录，不额外套目录。这两个路径专门给 Web 生成物使用，其他静态资源仍可保留。已将 `snapbox-admin/dist/`、`snapbox-server/src/main/resources/static/index.html` 和 `snapbox-server/src/main/resources/static/assets/` 加入 `.gitignore`，不屏蔽整个 `static/`。只提交 Web 源码、配置和依赖锁文件，不提交编译产物。
 
 ### 2.2 一体构建顺序
 
-以下流程已接入 Maven 的 `generate-resources` 阶段，在 `process-resources` 读取后端资源前执行。开发机和 CI 使用与项目一致的 Node.js/npm 版本；服务器运行 JAR 不需要 Node.js。
+Web 构建接入 Maven 的 `prepare-package` 阶段，只在执行 `package`、`verify` 等打包命令时触发。IDEA 启动、`mvn spring-boot:run`、`mvn compile` 和 `mvn test` 不构建 Web。本地联调管理台时单独启动 Vite；构建机和 CI 使用与项目一致的 Node.js/npm 版本，服务器运行 JAR 不需要 Node.js。
 
-1. **先清理**：删除上一轮 `snapbox-admin/dist/`，只清理后端 `static/` 中 Web 生成的 `index.html` 和 `assets/`。如果没有走 `mvn clean`，也清理当前 Maven classes 输出目录里对应的两项，避免旧的哈希文件被带入 JAR。脚本先校验实际解析路径，**不删除整个 `static/`**，不动其他资源、媒体目录、`.env`、数据库和识别资源暂存目录。清理失败则停止构建。
-2. **构建 Web**：在 `snapbox-admin/` 用 `npm ci` 按 `package-lock.json` 安装依赖、执行类型检查和 `npm run build`。Vite 的资源基础路径为 `/`，输出到 `dist/` 并启用 `emptyOutDir`。图片、图标等随 Web 编入 `assets/`；如果发现未约定的根目录产物，先拒绝复制，避免与后端已有资源同名。构建失败或缺少 `dist/index.html` 时，不复制、不打包、不发布旧产物。
-3. **复制静态资源**：将这次 `dist/` 的**内容**直接复制到 `snapbox-server/src/main/resources/static/`，不覆盖其他后端资源，也不对编译好的 HTML、JS 和 CSS 做 Maven 占位符替换。由于生成的文件在同一工作区共享，普通包和内置识别包需要并发打包时使用各自的检出目录。
+1. **先清理**：删除上一轮 `snapbox-admin/dist/`，只清理后端 `static/` 中 Web 生成的 `index.html` 和 `assets/`。同时清理当前 Maven classes 输出目录里对应的两项，避免前面的常规资源复制把旧文件带入 JAR。脚本先校验实际解析路径，**不删除整个 `static/`**，不动其他资源、媒体目录、`.env`、数据库和识别资源暂存目录。清理失败则停止构建。
+2. **构建 Web**：在 `snapbox-admin/` 用 `npm ci` 按 `package-lock.json` 安装依赖、执行类型检查、前端测试和 `npm run build`。Vite 的资源基础路径为 `/`，输出到 `dist/` 并启用 `emptyOutDir`。图片、图标等随 Web 编入 `assets/`；如果发现未约定的根目录产物，先拒绝复制，避免与后端已有资源同名。构建失败或缺少 `dist/index.html` 时，不复制、不打包、不发布旧产物。
+3. **复制静态资源**：将这次 `dist/` 的**内容**复制到 `snapbox-server/src/main/resources/static/`。此时 Maven 已完成常规资源复制，所以同步写入当前构建的 classes 下的 `static/`（普通包是 `target/classes/static/`，内置识别包使用自己的输出目录），保证 JAR 使用本次产物。不覆盖其他后端资源，不对已编译的 HTML、JS 和 CSS 做占位符替换。普通包和内置识别包并发打包时使用各自的检出目录。
 4. **打成一个 JAR**：Maven 将静态资源与后端类统一打包，现有 Ubuntu x64 内置识别包同时保留 OCR、转写引擎和模型。包完成后核对 `BOOT-INF/classes/static/index.html` 及其引用的静态文件都存在，并保留现有平台资源和校验检查。
 
 普通包验收目标是在后端目录执行 `mvn clean package` 即完成整套流程，不需要手动复制。现有 Linux x64 脚本先准备识别包，再调用 Maven 的 `package`；不能在它已写入 `staged-resources/` 后再跑会删掉它的 `clean`。GitHub Actions 构建任务补 Web 工程变更触发路径和 Node.js 环境，最终只发布**一体 JAR 和校验文件**，不额外产出独立的 Web 部署包。本地和 CI 均使用此流程。
@@ -50,7 +50,7 @@ snapbox-admin/dist/                            # Vite 构建输出
 | `/admin-api/v1/` | 浏览器在同一源访问管理接口，使用独立管理员认证与 CSRF 防护。 |
 | `/api/v1/` | 小程序原有业务接口；路径、域名和 Bearer 认证保持原样。 |
 
-- [先准备数据库并初始化管理员](../snapbox-admin/README.md)。本地可在管理入口启用后访问 `http://127.0.0.1:8080/`；Web 开发也可用 Vite 代理本机管理 API。直接在 IDE 启动 Spring Boot 不会自动构建 Web，查看包内页面时先走一体构建。
+- [先准备数据库并初始化管理员](../snapbox-admin/README.md)。本地联调通过 Vite 访问，Vite 转发到本机管理 API；要验收打入 JAR 的管理页，先一体打包，再运行 JAR 并打开 `http://127.0.0.1:8080/`。
 - 线上建议用独立管理域名。HTTPS 网关只对允许的网络转发根页面、Web 静态资源、前端路由和 `/admin-api/` 到同一个 JAR；关闭管理入口时不暴露页面和接口。Nginx 不单独托管 `dist/`。公开的小程序域名只转发原有业务接口和所需健康检查，不转发根页面、管理静态资源、前端路由或管理 API；Java 继续监听回环地址。管理页面和管理 API 同源，不新增小程序合法域名，不开放通配 CORS；测试和生产凭据保持隔离。
 - 页面入口 `index.html` 不长期缓存，带内容哈希的静态文件可以缓存，敏感管理响应不缓存。Web 代码更新与后端作为同一个 JAR 发布和回退；Web 设置页已接入的业务参数仍能热更新，不需要重新打包。回退到不识别运行配置的旧 JAR 前，必须核对旧版本会读取的开关和凭据，不能误放开已关闭的入口。
 
@@ -58,8 +58,9 @@ snapbox-admin/dist/                            # Vite 构建输出
 
 | 菜单 | 首版显示 | 默认不显示或不做 |
 |---|---|---|
-| **总览** | 累计用户、区间内新增用户、区间内新增收纳、图片／音频数量、识别待处理、系统告警。一张按天的带时间范围的趋势图。 | 不把 `last_login_at` 当日活：现有会话恢复不一定登录，新增用户可根据 `created_at` 统计。 |
+| **总览** | 累计用户、期内新增用户及收纳、在库收纳、图片／音频数量、识别队列和通知异常。新增趋势支持 7／14／30／90 天，旁边展示期内有新增收纳的去重用户数及文字／图片／录音的新增占比。 | 不把 `last_login_at` 当日活。新增趋势和来源按创建日期统计，包含仍在回收站的记录；不返回用户收纳原文或附件。 |
 | **用户** | 管理者查看头像和昵称，可输入部分小程序昵称搜索，并与账号状态和注册日期组合筛选。列表展示注册时间、最近登录、记录数量和附件计量，窄屏自动重排。 | 界面不展示内部编号。只读账号不能查看头像、昵称或按昵称搜索。接口不返回 OpenID、文件路径或会话令牌；不提供封禁、强制下线或身份冒用。 |
+| **收纳明细** | 仅 `OWNER` 可按标题、正文、备注或昵称搜索，组合来源、状态、保存日期筛选。详情含原文、备注、标签、识别字段和更正、提醒状态、附件识别结果、图片原图及录音。 | 只读、不提供跨账号修改、删除或批量导出。仍可恢复的回收站内容可查；到期、永久删除或待注销的内容不再展示。 |
 | **收纳与占用** | 按文字／图片／录音来源、状态、日期汇总；区分活跃记录、归档、回收站。附件计量与文件系统实际可用空间分开显示。 | 不展示正文、OCR/转写文本、地址、电话、图片或录音；不让管理员输入任意 SQL。 |
 | **运行状态** | 数据库、磁盘余量、OCR／转写可用状态、附件识别积压和失败计数、微信提醒投递计数及错误分类。可用请求编号定位一条脱敏故障。 | 不在页面刷新时请求微信；展示最近检查结果，未知的指标显示「未采集」，不假填 0。不提供下载任意日志或清空文件操作。 |
 | **系统设置** | 登录与注册、两端会话有效期、微信接入、提醒、识别和上传、诊断、变更历史。 | 只展示白名单配置，不能编辑 `.env`、填任意路径或传任意配置键。 |
@@ -142,16 +143,18 @@ snapbox-server/src/main/java/com/snapbox/config/runtime/
 
 管理 API 前缀 `/admin-api/v1`。已提供 `GET /auth/csrf`、`POST /auth/login`、`GET /auth/me`、`POST /auth/logout`；`GET /overview`、`GET /users`、`GET /users/{id}/avatar`、`GET /storage`、`GET /operations`；`GET /settings`、`POST /settings/wechat/verify`、`POST /settings/publish`、`GET /settings/history`、`POST /settings/rollback`；`GET /audit`。头像只向已登录的 `OWNER` 返回 JPEG，不作为静态资源暴露。见[独立 OpenAPI](../snapbox-server/openapi-admin-v1.yaml)。设置读写 DTO 分离，异常响应不回显提交的密钥。
 
+收纳明细使用现有业务表和私有媒体目录，无新增数据库结构：`POST /records/search` 用请求体和 CSRF 校验筛选（关键词不进 URL）；`GET /records/{id}` 读取详情；`GET /records/{id}/attachments/{attachmentId}/content` 按记录与附件的绑定返回私有媒体。`variant=thumb` 读取图片缩略图，默认返回原件；录音播放支持字节范围请求。三个接口都需要 `OWNER` 管理会话，不返回文件存储路径。
+
 新库执行 [全量 SQL](../snapbox-server/database/snapbox-v1.sql) 即包含所有后台表。已有库按[升级说明](../snapbox-server/database/README.md#现有环境不重复导入全量-sql)只补缺少的结构；如果仅缺 `sb_admin_session`，只执行它的建表段。旧进程内的管理会话不能迁移，升级后旧 Web 用户重新登录一次；小程序原有效会话不受影响。
 
 旧配置及旧历史版本可以直接读取，缺少有效期时按原默认值补齐。旧版页面发布请求不传这两个字段时保留现值。部署回退到不认识新增字段的旧管理 JAR 前，需准备与其格式兼容的配置快照；正常的网页配置回退仍支持旧版本。
 
 ## 8. 管理员和安全边界
 
-- **管理员账号与小程序账号分开**。首个管理员由服务器上的一次性初始化流程创建，不给默认密码，也不共用普通用户表。`OWNER` 可配置和发布，`VIEWER` 只能查看允许的汇总和状态；节点侧关闭管理入口是应急手段，不绕过运行开关。密码用安全哈希，不保存明文。
+- **管理员账号与小程序账号分开**。首个管理员由服务器上的一次性初始化流程创建，不给默认密码，也不共用普通用户表。`OWNER` 可配置和发布，也可查阅各账号收纳明细；`VIEWER` 对收纳只能查看汇总。小程序用户仍只能读取自己的原文和附件。节点侧关闭管理入口是应急手段，不绕过运行开关。密码用安全哈希，不保存明文。
 - **服务端校验每个管理请求**。管理路径使用独立会话和权限检查；Cookie 仅发给管理主机，设置 `HttpOnly`、`Secure` 与适当的 `SameSite`，所有状态修改包括登录和退出受到 CSRF 防护。设登录限速、固定到期、退出撤销及敏感变更二次验证；停用管理员后其会话不再可用。匿名 Servlet 会话只用于短期登录校验。后续如需从公网接入，先启用 MFA/SSO，继续限制访问来源。
-- **不把管理数据变成新的泄漏入口**。管理请求和敏感响应不缓存；不把 AppSecret、Cookie 或用户内容写入诊断。后端统计只查询必要的列，不信任前端路由守卫，不允许通过用户编号读取私有附件。小程序 Bearer Token 不能调用管理 API，管理会话也不能代替小程序用户 Token。
-- **后台不是数据库客户端**。首次仅做脱敏统计与运行配置；以后若确有人工客服查阅需求，单独评估目的、授权、访问范围、留痕与隐私告知再开发，不在首版放「查看用户原文」或 ZIP 导出入口。
+- **不靠前端隐藏来做权限**。管理请求与敏感响应不缓存；后端验证每条记录和附件请求，不接受客户端指定文件路径。小程序 Bearer Token 不能调用管理 API，管理会话也不能代替小程序用户 Token。AppSecret、Cookie、OpenID、存储路径、原文和搜索词不进入收纳审计。
+- **限定用途并保留审计**。只授权可信的 `OWNER`；查询列表、查看详情、读取原件及缩略图记录管理员、时间和动作，详情和附件审计只记相关编号。用于用户支持和故障排查，不提供跨账号 ZIP 导出、模拟用户登录或修改收纳。发布时同步更新小程序隐私政策和微信公众平台的隐私保护指引，说明管理员可访问的数据类别和用途。
 
 ## 9. 已实现范围和发布验收
 
@@ -167,6 +170,7 @@ snapbox-server/src/main/java/com/snapbox/config/runtime/
 - 关闭注册后用新、老两个微信账号测试，老用户保留，没匹配的账号不落库；关闭登录后新登录受限，已有会话和注销链路仍符合约定。
 - 错误密钥无法发布；有效密钥不出现在 GET、异常响应、日志、构建件、配置历史或运行配置库的备份明文。正确轮换后真机测试登录；微信通知启用时另测投递和模板切换。
 - 两人同时编辑只能一个版本获胜；发布后测试新请求立即读新值、重启保留、普通开关可回退，损坏密文不能默默回到旧配置。
-- 公网业务域名不能访问管理页面或管理 API；游客、普通用户 Token、只读员、缺少 CSRF 校验的修改请求均不能发布。仅读权限不返回原文、识别文本和文件路径；检查公开域名仍能正常供小程序使用。
+- 公网业务域名不能访问管理页面（包括 `/records`）和管理 API；游客、普通用户 Token、只读员均不能读取管理收纳明细或直接打开管理附件地址。用两个小程序账号交叉验证本人权限，用 `OWNER` 验证跨账号查询、图片与录音、权限撤销和审计；任意错配的记录与附件编号不得返回文件。
+- 缺少 CSRF 校验的配置发布或收纳搜索请求应被拒绝；只读权限不返回原文、识别文本和文件路径。检查公开域名仍能正常供小程序使用。
 - 在 `dist/`、后端 `static/assets/` 和 Maven classes 的 `static/assets/` 中预置过期测试文件，重复打包后确认没有带入新 JAR，且保留其他手写静态资源；模拟 Web 构建失败时不发布旧产物。Ubuntu x64 包继续验证 OCR、语音转写资源与校验文件。
 - 只用 JAR、部署配置和既有运行数据启动，不带 `dist/` 或 Node.js；检查根路径 `/`、`/settings` 刷新、JS/CSS、登录与 API 权限，并回归 `/api/v1/`。不存在的静态文件和失败的 API 不应被转成管理首页。

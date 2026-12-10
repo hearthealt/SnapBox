@@ -2,10 +2,10 @@ import { useEffect, useRef, useState, type PointerEvent } from 'react';
 import { Alert, Empty, Progress, Segmented, type TableColumnsType } from 'antd';
 import { Link } from 'react-router-dom';
 import { Icon, type IconName } from '../icons';
-import { jobStates, mediaNames, number, recordStates, reminderStates } from '../labels';
-import { bytes, time, type Count, type Operations, type Overview, type Storage } from '../model';
+import { jobStates, mediaNames, number, recordStates, recordTones, reminderStates, type StatusTone } from '../labels';
+import { bytes, collectionShares, recognitionCounts, time, type CollectionActivity, type Count, type Operations, type Overview, type Storage } from '../model';
 import { Result, search, useQuery } from '../query';
-import { PanelHeader, RefreshButton, StatusMark, TableRegion } from '../ui';
+import { PanelHeader, RefreshButton, SourceLabel, StatusPill, TableRegion } from '../ui';
 
 export function OverviewPage() {
   const [days, setDays] = useState(14);
@@ -30,16 +30,46 @@ export function OverviewPage() {
           </PanelHeader>
           <Trend days={data.days} />
         </section>
-        <aside className="block attention-block" aria-label="队列与通知">
-          <dl className="attention-list">
-            <Attention icon="operations" label="识别队列" value={data.queued} />
-            <Attention icon="bell" label="通知异常" value={data.failedReminders} warn />
-          </dl>
-          <Link className="panel-link" to="/operations">查看运行状态<Icon name="chevron-right" /></Link>
-        </aside>
+        <div className="overview-rail">
+          {data.activity && <CollectionSources activity={data.activity} />}
+          <aside className="block attention-block" aria-label="队列与通知">
+            <dl className="attention-list">
+              <Attention icon="operations" label="识别队列" value={data.queued} />
+              <Attention icon="bell" label="通知异常" value={data.failedReminders} warn />
+            </dl>
+            <Link className="panel-link" to="/operations">查看运行状态<Icon name="chevron-right" /></Link>
+          </aside>
+        </div>
       </div>
     </>}</Result>
   </>;
+}
+
+const shareFormat = new Intl.NumberFormat('zh-CN', { style: 'percent', maximumFractionDigits: 1 });
+
+function CollectionSources({ activity }: { activity: CollectionActivity }) {
+  const sources = collectionShares(activity.sources);
+  return <section className="block activity-block" aria-labelledby="activity-title">
+    <PanelHeader id="activity-title" title="新增收纳来源">
+      <Link className="activity-link" to="/storage">查看占用<Icon name="chevron-right" /></Link>
+    </PanelHeader>
+    <div className="activity-body">
+      <dl className="saving-users">
+        <dt>有新增收纳的用户</dt>
+        <dd><b className="numeric">{number(activity.savingUsers)}</b><span>人</span></dd>
+      </dl>
+      <div className="source-track" aria-hidden="true">
+        {sources.map(({ label, share }) =>
+          <span className={`source--${label}`} key={label} style={{ width: `${share * 100}%` }} />)}
+      </div>
+      <ul className="source-legend">
+        {sources.map(({ label, count, share }) => <li key={label} className={`source--${label}`}>
+          <span>{mediaNames[label]}</span><b className="numeric">{number(count)}</b>
+          <span className="source-share numeric">{shareFormat.format(share)}</span>
+        </li>)}
+      </ul>
+    </div>
+  </section>;
 }
 
 function Metric({ icon, label, value, detail }: { icon: IconName; label: string; value: number; detail?: string }) {
@@ -132,100 +162,121 @@ function Trend({ days }: { days: Overview['days'] }) {
   </div>;
 }
 
-function CountList({ values, labels }: { values: Count[]; labels: Record<string, string> }) {
-  if (!values.length) return <Empty className="table-empty" image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无统计" />;
+type CountPanelProps = {
+  id: string; title: string; icon: IconName; column: string; values: Count[]; labels?: Record<string, string>;
+  tones?: Partial<Record<string, StatusTone>>; source?: boolean; period?: string;
+};
+
+function CountPanel({ id, title, icon, column, values, labels, tones, source, period }: CountPanelProps) {
   const total = values.reduce((sum, item) => sum + item.count, 0);
-  return <ul className="count-list">{values.map(({ label, count }) => <li key={label}>
-    <span>{labels[label] || label}</span><b className="numeric">{number(count)}</b>
-    <div className="count-line" aria-hidden="true"><span style={{ width: `${total ? count / total * 100 : 0}%` }} /></div>
-  </li>)}</ul>;
+  const order = Object.keys(labels ?? {});
+  const rank = (label: string) => order.includes(label) ? order.indexOf(label) : order.length;
+  const rows = order.length ? [...values].sort((a, b) => rank(a.label) - rank(b.label)) : values;
+  const columns: TableColumnsType<Count> = [
+    { title: column, dataIndex: 'label', width: '38%', render: (value: string) => source ? <SourceLabel kind={value} />
+      : tones ? <StatusPill tone={tones[value]}>{labels?.[value] ?? value}</StatusPill>
+        : value === 'NO_CODE' ? '无微信错误码' : `微信 ${value}` },
+    { title: '占比', key: 'share', width: '37%', render: (_, { label, count }) => {
+      const share = total ? count / total : 0;
+      return <div className={`share-cell ${source ? `source--${label}` : `share-cell--${tones?.[label] ?? 'neutral'}`}`}>
+        <span className="share-track" aria-hidden="true"><span style={{ width: `${share * 100}%` }} /></span>
+        <span className="numeric">{shareFormat.format(share)}</span>
+      </div>;
+    } },
+    { title: '数量', dataIndex: 'count', width: '25%', align: 'right', render: countValue },
+  ];
+  return <section className="block data-panel" aria-labelledby={id}>
+    <PanelHeader id={id} title={title} icon={icon}>
+      {period ?? (rows.length ? <span className="numeric">共 {number(total)} 条</span> : null)}
+    </PanelHeader>
+    <TableRegion label={title} rows={rows} columns={columns} rowKey="label" empty="暂无统计" />
+  </section>;
 }
 
+const countValue = (value: number) => <b className="data-table-value numeric">{number(value)}</b>;
+
 function DiskBlock({ disk }: { disk: Storage['disk'] }) {
-  const percent = disk && disk.total > 0 ? Math.min(100, Math.max(0, Math.round((disk.total - disk.usable) / disk.total * 100))) : 0;
-  return <section className="block disk-block" aria-labelledby="disk-title">
+  const used = disk ? Math.max(0, disk.total - disk.usable) : 0;
+  const percent = disk && disk.total > 0 ? Math.min(100, Math.round(used / disk.total * 100)) : 0;
+  return <section className="block data-panel" aria-labelledby="disk-title">
     <PanelHeader id="disk-title" title="媒体目录磁盘" icon="disk" />
     {disk && disk.total > 0 ? <div className="disk-body">
-      <div className="disk-heading"><strong>{bytes(disk.usable)}</strong><span>可用空间</span></div>
-      <Progress percent={percent} aria-label="媒体目录所在卷使用率" showInfo={false}
-        status={disk.usable < disk.total * 0.1 ? 'exception' : 'normal'} />
-      <div className="disk-scale"><span>已用 {percent}%</span><span>总容量 {bytes(disk.total)}</span></div>
+      <div className="disk-heading"><span>可用空间</span><strong className="numeric">{bytes(disk.usable)}</strong></div>
+      <div className="disk-meter">
+        <div><span>使用率</span><b className="numeric">{percent}%</b></div>
+        <Progress percent={percent} aria-label="媒体目录所在卷使用率" showInfo={false} size={{ height: 7 }}
+          status={disk.usable < disk.total * 0.1 ? 'exception' : 'normal'} />
+      </div>
+      <dl className="disk-facts">
+        <div><dt>已用空间</dt><dd>{bytes(used)}</dd></div>
+        <div><dt>总容量</dt><dd>{bytes(disk.total)}</dd></div>
+      </dl>
     </div> : <Empty className="table-empty" image={Empty.PRESENTED_IMAGE_SIMPLE} description="无法读取磁盘容量" />}
   </section>;
 }
 
 const mediaColumns: TableColumnsType<Storage['media'][number]> = [
-  { title: '附件类型', dataIndex: 'kind', render: (value: string) => mediaNames[value] || value },
-  { title: '数量', dataIndex: 'count', align: 'right', render: number },
-  { title: '原件体积', dataIndex: 'bytes', align: 'right', render: bytes },
+  { title: '附件类型', dataIndex: 'kind', width: '38%', render: (value: string) => <SourceLabel kind={value} /> },
+  { title: '数量', dataIndex: 'count', width: '25%', align: 'right', render: countValue },
+  { title: '原件体积', dataIndex: 'bytes', width: '37%', align: 'right', render: (value: number) => <span className="numeric">{bytes(value)}</span> },
 ];
 export function StoragePage() {
   const [days, setDays] = useState(0);
   const query = useQuery<Storage>(search('/storage', { days }));
-  return <>
+  return <div className="data-page">
     <div className="range-toolbar">
       <Segmented<number> aria-label="创建时间范围" value={days} onChange={setDays}
         options={[0, 7, 30, 90, 365].map(value => ({ value, label: value ? `${value} 天` : '全部' }))} />
       <RefreshButton label="刷新占用" iconOnly onClick={query.reload} />
     </div>
-    <Result query={query}>{data => <div className="data-stack">
-      <section className="block" aria-label="收纳分布">
-        <div className="distribution-grid">
-          <div><h2>收纳状态</h2><CountList values={data.records} labels={recordStates} /></div>
-          <div><h2>收纳来源</h2><CountList values={data.sources} labels={mediaNames} /></div>
-        </div>
+    <Result query={query}>{data => <div className="monitor-grid">
+      <CountPanel id="storage-states" title="收纳状态" icon="storage" column="状态" values={data.records} labels={recordStates} tones={recordTones} />
+      <CountPanel id="storage-sources" title="收纳来源" icon="records" column="来源" values={data.sources} labels={mediaNames} source />
+      <section className="block data-panel" aria-labelledby="media-title">
+        <PanelHeader id="media-title" title="附件计量" icon="image" />
+        <TableRegion label="附件计量" rows={data.media} columns={mediaColumns} rowKey="kind" empty="暂无附件统计" />
       </section>
-      <div className="workbench-grid detail-grid">
-        <section className="block" aria-labelledby="media-title">
-          <PanelHeader id="media-title" title="附件计量" icon="image" />
-          <TableRegion label="附件计量" rows={data.media} columns={mediaColumns} rowKey="kind" minWidth={250} empty="暂无附件统计" />
-        </section>
-        <DiskBlock disk={data.disk} />
-      </div>
+      <DiskBlock disk={data.disk} />
     </div>}</Result>
-  </>;
+  </div>;
 }
 
-const jobColumns: TableColumnsType<Operations['jobs'][number]> = [
-  { title: '附件类型', dataIndex: 'kind', render: (value: string) => mediaNames[value] || value },
-  { title: '状态', dataIndex: 'status', render: (value: string) => <StatusMark tone={value === 'FAILED' ? 'negative' : value === 'READY' ? 'positive' : 'neutral'}>{jobStates[value] || value}</StatusMark> },
-  { title: '数量', dataIndex: 'count', align: 'right', render: number },
+const jobTones: Partial<Record<string, StatusTone>> = { RUNNING: 'info', READY: 'positive', FAILED: 'negative' };
+const reminderTones: Partial<Record<string, StatusTone>> = { SENDING: 'info', SENT: 'positive', FAILED: 'negative', UNKNOWN: 'warning' };
+const jobColumns: TableColumnsType<ReturnType<typeof recognitionCounts>[number]> = [
+  { title: '识别状态', dataIndex: 'status', width: '44%', render: (value: string) => <StatusPill tone={jobTones[value]}>{jobStates[value] ?? value}</StatusPill> },
+  { title: '图片 OCR', dataIndex: 'image', width: '28%', align: 'right', render: countValue },
+  { title: '录音转写', dataIndex: 'voice', width: '28%', align: 'right', render: countValue },
 ];
 
 export function OperationsPage() {
   const query = useQuery<Operations>('/operations');
-  return <Result query={query}>{data => <div className="data-stack">
+  return <div className="data-page"><Result query={query}>{data => <div className="data-stack">
       {!data.dbUp && <Alert type="error" showIcon message="业务表未就绪，任务统计暂不可用。" />}
-      <section className="block" aria-labelledby="health-title">
+      <section className="block data-panel" aria-labelledby="health-title">
         <PanelHeader id="health-title" title="服务检查" icon="operations">
           <time dateTime={data.sampledAt} title="最近检查时间">{time(data.sampledAt)}</time>
           <RefreshButton label="刷新运行状态" iconOnly onClick={query.reload} />
         </PanelHeader>
         <dl className="readiness-grid">
-          <Readiness label="数据库" ready={data.dbUp} />
-          <Readiness label="OCR 引擎" ready={data.ocr} />
-          <Readiness label="转写引擎" ready={data.voice} />
+          <Readiness label="数据库" icon="database" ready={data.dbUp} />
+          <Readiness label="OCR 引擎" icon="scan" ready={data.ocr} />
+          <Readiness label="转写引擎" icon="voice" ready={data.voice} />
         </dl>
       </section>
-      <div className="workbench-grid detail-grid">
-        <section className="block" aria-labelledby="jobs-title">
-          <PanelHeader id="jobs-title" title="识别任务" />
-          <TableRegion label="识别任务" rows={data.jobs} columns={jobColumns}
-            rowKey={row => `${row.kind}:${row.status}`} minWidth={250} empty="暂无识别任务" />
+      <div className="monitor-grid">
+        <section className="block data-panel" aria-labelledby="jobs-title">
+          <PanelHeader id="jobs-title" title="识别任务" icon="scan" />
+          <TableRegion label="识别任务" rows={recognitionCounts(data.jobs)} columns={jobColumns} rowKey="status" empty="暂无识别任务" />
         </section>
-        <section className="block" aria-labelledby="delivery-title">
-          <PanelHeader id="delivery-title" title="通知状态" />
-          <CountList values={data.reminders} labels={reminderStates} />
-        </section>
-        <section className="block" aria-labelledby="exceptions-title">
-          <PanelHeader id="exceptions-title" title="通知失败与未确认"><span>近 7 天</span></PanelHeader>
-          <CountList values={data.failures} labels={Object.fromEntries(data.failures.map(item => [item.label, item.label === 'NO_CODE' ? '无微信错误码' : `微信 ${item.label}`]))} />
-        </section>
+        <CountPanel id="delivery-title" title="通知状态" icon="bell" column="状态" values={data.reminders} labels={reminderStates} tones={reminderTones} />
+        <CountPanel id="exceptions-title" title="通知失败与未确认" icon="audit" column="微信错误码" values={data.failures} period="近 7 天" />
         <DiskBlock disk={data.disk} />
       </div>
-    </div>}</Result>;
+    </div>}</Result></div>;
 }
 
-function Readiness({ label, ready }: { label: string; ready: boolean }) {
-  return <div><dt>{label}</dt><dd><StatusMark tone={ready ? 'positive' : 'warning'}>{ready ? '就绪' : '未就绪'}</StatusMark></dd></div>;
+function Readiness({ label, icon, ready }: { label: string; icon: IconName; ready: boolean }) {
+  return <div><dt><span className="readiness-icon"><Icon name={icon} /></span>{label}</dt>
+    <dd><StatusPill tone={ready ? 'positive' : 'warning'}>{ready ? '就绪' : '未就绪'}</StatusPill></dd></div>;
 }

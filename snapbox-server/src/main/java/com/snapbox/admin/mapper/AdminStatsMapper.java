@@ -13,6 +13,8 @@ import org.springframework.stereotype.Repository;
 @Repository
 public class AdminStatsMapper {
     public record Count(String label,long count) {}
+    public record RecordUsage(List<Count> days,long savingUsers,List<Count> sources) {}
+    private record UsageRow(String day,long count,long users,long texts,long images,long voices) {}
     public record Media(String kind,long count,long bytes) {}
     public record Job(String kind,String status,long count) {}
     public record User(String id,String status,String createdAt,String lastLoginAt,long records,long bytes,
@@ -31,17 +33,23 @@ public class AdminStatsMapper {
     public long reminderFailures(LocalDateTime start,LocalDateTime stop) {
         return count("SELECT COUNT(*) FROM sb_reminder_delivery WHERE finished_at>=? AND finished_at<? AND status IN ('FAILED','UNKNOWN')",start,stop);
     }
-    public List<Count> userDays(LocalDateTime start) {
+    public List<Count> userDays(LocalDateTime start,LocalDateTime stop) {
         return counts("""
             SELECT DATE(TIMESTAMPADD(HOUR,8,created_at)) AS day_key, COUNT(*) FROM sb_user
-            WHERE created_at>=? GROUP BY day_key ORDER BY day_key
-            """,start);
+            WHERE created_at>=? AND created_at<? GROUP BY day_key ORDER BY day_key
+            """,start,stop);
     }
-    public List<Count> recordDays(LocalDateTime start) {
-        return counts("""
-            SELECT DATE(TIMESTAMPADD(HOUR,8,created_at)) AS day_key,COUNT(*) FROM sb_record
-            WHERE created_at>=? GROUP BY day_key ORDER BY day_key
-            """,start);
+    public RecordUsage recordUsage(LocalDateTime start,LocalDateTime stop) {
+        // 日趋势和来源用同一批记录（包括仍在回收站的记录）；总计行跨天去重用户。
+        var rows=db.query("""
+            SELECT DATE(TIMESTAMPADD(HOUR,8,created_at)) AS day_key,COUNT(*),COUNT(DISTINCT user_id),
+                SUM(source_type=0),SUM(source_type=1),SUM(source_type=2)
+            FROM sb_record WHERE created_at>=? AND created_at<? GROUP BY day_key WITH ROLLUP
+            """,(r,n)->new UsageRow(r.getString(1),r.getLong(2),r.getLong(3),r.getLong(4),r.getLong(5),r.getLong(6)),start,stop);
+        var total=rows.stream().filter(row->row.day()==null).findFirst().orElse(new UsageRow(null,0,0,0,0,0));
+        var days=rows.stream().filter(row->row.day()!=null).map(row->new Count(row.day(),row.count())).toList();
+        return new RecordUsage(days,total.users(),List.of(new Count("text",total.texts()),
+            new Count("image",total.images()),new Count("voice",total.voices())));
     }
     public List<Count> recordStatuses(LocalDateTime start) {
         return counts("""

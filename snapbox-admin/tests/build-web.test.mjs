@@ -13,7 +13,7 @@ function fixture(t) {
   };
   return { root, put };
 }
-test('重复构建只移除前端产物，并在 static 根目录暂存这次构建', (t) => {
+test('打包只清理旧 Web 产物，并同步本次资源到源码和 Maven 输出目录', (t) => {
   const { root, put } = fixture(t);
   const resources = 'snapbox-server/src/main/resources/static/';
   const classes = 'snapbox-server/target/bundled-linux-x64/classes/static/';
@@ -27,12 +27,15 @@ test('重复构建只移除前端产物，并在 static 根目录暂存这次构
   for (const item of [resources + 'robots.txt', classes + 'other.txt', 'snapbox-server/target/bundled-linux-x64/staged-resources/linux-x64.zip']) {
     assert.equal(fs.readFileSync(path.join(root, item), 'utf8'), 'fixture');
   }
-  put('snapbox-admin/dist/index.html', '<div id="root"></div><script type="module" src="/assets/current.js"></script>');
+  const html = '<div id="root"></div><script type="module" src="/assets/current.js"></script>';
+  put('snapbox-admin/dist/index.html', html);
   put('snapbox-admin/dist/assets/current.js', 'export {}');
   stage(plan);
-  assert.equal(fs.readFileSync(path.join(root, resources, 'assets/current.js'), 'utf8'), 'export {}');
-  assert.equal(fs.existsSync(path.join(root, resources, 'index.html')), true);
-  assert.equal(fs.existsSync(path.join(root, resources, 'admin')), false);
+  for (const directory of [resources, classes]) {
+    assert.equal(fs.readFileSync(path.join(root, directory, 'index.html'), 'utf8'), html);
+    assert.equal(fs.readFileSync(path.join(root, directory, 'assets/current.js'), 'utf8'), 'export {}');
+    assert.equal(fs.existsSync(path.join(root, directory, 'admin')), false);
+  }
 });
 test('拒绝错误 classes 路径与缺失资源，不复制旧网页', (t) => {
   const { root, put } = fixture(t);
@@ -42,5 +45,7 @@ test('拒绝错误 classes 路径与缺失资源，不复制旧网页', (t) => {
   put('snapbox-admin/dist/index.html', '<script src="/assets/missing.js"></script>');
   put('snapbox-admin/dist/assets/other.js');
   assert.throws(() => stage(plan), /不存在/);
-  assert.equal(fs.existsSync(path.join(plan.staticRoot, 'index.html')), false);
+  for (const directory of [plan.staticRoot, plan.outputRoot]) {
+    assert.equal(fs.existsSync(path.join(directory, 'index.html')), false);
+  }
 });

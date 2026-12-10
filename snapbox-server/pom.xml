@@ -65,7 +65,8 @@
                 <executions>
                     <execution>
                         <id>build-and-stage-web</id>
-                        <phase>generate-resources</phase>
+                        <!-- 只在准备打包时构建 Web；后端启动、编译和 Java 测试均不需要 Node.js。 -->
+                        <phase>prepare-package</phase>
                         <goals><goal>run</goal></goals>
                         <configuration>
                             <skip>${snapbox.web.skip}</skip>

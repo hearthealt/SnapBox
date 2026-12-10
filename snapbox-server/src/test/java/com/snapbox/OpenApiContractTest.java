@@ -6,6 +6,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.snapbox.admin.controller.AdminAuthController;
 import com.snapbox.admin.controller.AdminDataController;
+import com.snapbox.admin.controller.AdminRecordsController;
 import com.snapbox.admin.controller.AdminSettingsController;
 import com.snapbox.controller.AttachmentController;
 import com.snapbox.controller.BackupController;
@@ -82,7 +83,7 @@ class OpenApiContractTest {
                 assertTrue(body.path("parameters").findValuesAsText("$ref").contains("#/components/parameters/Csrf"),route);
             }
         }));
-        assertEquals(routes(List.of(AdminAuthController.class,AdminDataController.class,AdminSettingsController.class)),documented);
+        assertEquals(routes(List.of(AdminAuthController.class,AdminDataController.class,AdminRecordsController.class,AdminSettingsController.class)),documented);
         assertTrue(spec.at("/components/schemas/AppSecret/writeOnly").asBoolean());
         assertFalse(spec.at("/components/schemas/SettingsView/properties").has("appSecret"));
         validateReferences(spec,spec);

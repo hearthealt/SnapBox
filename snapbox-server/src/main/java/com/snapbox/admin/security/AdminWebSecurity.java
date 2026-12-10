@@ -78,7 +78,7 @@ public class AdminWebSecurity implements WebMvcConfigurer {
                     if (resource.matches("/assets/[^/]+-[A-Za-z0-9_-]{8,}\\.[a-z0-9]+")) {
                         response.setHeader("Cache-Control","public, max-age=31536000, immutable");
                     }
-                    response.setHeader("Content-Security-Policy","default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'; base-uri 'self'; frame-ancestors 'none'; form-action 'self'");
+                    response.setHeader("Content-Security-Policy","default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; media-src 'self'; font-src 'self'; connect-src 'self'; base-uri 'self'; frame-ancestors 'none'; form-action 'self'");
                     return true;
                 }
                 String method=request.getMethod();

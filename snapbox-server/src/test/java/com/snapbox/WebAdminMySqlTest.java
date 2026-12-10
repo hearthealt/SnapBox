@@ -8,6 +8,8 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.snapbox.admin.mapper.AdminSessionMapper;
+import com.snapbox.admin.mapper.AdminStatsMapper;
+import com.snapbox.admin.mapper.AdminStatsMapper.Count;
 import com.snapbox.admin.service.AdminAccounts;
 import com.snapbox.admin.service.AdminSessions;
 import com.snapbox.config.runtime.RuntimeConfigService;
@@ -33,9 +35,12 @@ import java.nio.file.Path;
 import java.sql.DriverManager;
 import java.time.Clock;
 import java.time.Duration;
+import java.time.LocalDateTime;
+import java.time.ZoneOffset;
 import java.util.Base64;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import javax.imageio.ImageIO;
 import org.junit.jupiter.api.BeforeEach;
@@ -75,6 +80,7 @@ class WebAdminMySqlTest {
     @LocalServerPort int port;
     @Autowired ObjectMapper json;
     @Autowired JdbcTemplate db;
+    @Autowired AdminStatsMapper stats;
     @Autowired PlatformTransactionManager transactions;
     @Autowired Clock clock;
     @Autowired RuntimeConfigService runtime;
@@ -141,10 +147,10 @@ class WebAdminMySqlTest {
         assertEquals(200,reader.post(API+"/auth/logout",Map.of(),true).statusCode());
         assertEquals(401,reader.get(API+"/audit").statusCode());
         if (new ClassPathResource("static/index.html").exists()) {
-            for (String page:List.of("/","/settings","/users","/storage")) {
+            for (String page:List.of("/","/settings","/users","/storage","/records")) {
                 var shell=visitor.get(page);
                 assertEquals(200,shell.statusCode(),page);
-                assertTrue(shell.headers().firstValue("Content-Security-Policy").isPresent());
+                assertTrue(shell.headers().firstValue("Content-Security-Policy").orElseThrow().contains("media-src 'self'"));
                 assertTrue(shell.body().contains("id=\"root\""));
             }
         }
@@ -174,6 +180,191 @@ class WebAdminMySqlTest {
         assertNull(restarted.active(expiring.sessionCookie().getValue()));
     }
 
+    @Test
+    void overviewUsageDeduplicatesOwnersAcrossBeijingDaysAndMatchesTrend() {
+        LocalDateTime start=LocalDateTime.of(2025,1,1,16,0), stop=start.plusDays(2);
+        try {
+            for (String key:List.of("same-owner","other-owner")) {
+                db.update("""
+                    INSERT INTO sb_user(app_id,openid,created_at,updated_at,last_login_at)
+                    VALUES ('fixture-overview',?,?,?,?)
+                    """,key,start,start,start);
+            }
+            long first=db.queryForObject("SELECT id FROM sb_user WHERE app_id='fixture-overview' AND openid='same-owner'",Long.class);
+            long other=db.queryForObject("SELECT id FROM sb_user WHERE app_id='fixture-overview' AND openid='other-owner'",Long.class);
+            usageRecord(first,0,start.minusSeconds(1),null);
+            usageRecord(first,0,start,null);
+            // 已移到回收站的记录仍算当期新增；与新增趋势的口径一致。
+            usageRecord(first,1,start.plusDays(1),stop);
+            usageRecord(other,2,stop.minusSeconds(1),null);
+            usageRecord(other,0,stop,null);
+
+            var usage=stats.recordUsage(start,stop);
+            assertEquals(2,usage.savingUsers());
+            assertEquals(Set.of(new Count("2025-01-02",1),new Count("2025-01-03",2)),Set.copyOf(usage.days()));
+            assertEquals(List.of(new Count("text",1),new Count("image",1),new Count("voice",1)),usage.sources());
+            var empty=stats.recordUsage(stop.plusDays(1),stop.plusDays(2));
+            assertEquals(0,empty.savingUsers());
+            assertTrue(empty.days().isEmpty());
+            assertEquals(List.of(new Count("text",0),new Count("image",0),new Count("voice",0)),empty.sources());
+        } finally {
+            db.update("DELETE r FROM sb_record r JOIN sb_user u ON u.id=r.user_id WHERE u.app_id='fixture-overview'");
+            db.update("DELETE FROM sb_user WHERE app_id='fixture-overview'");
+        }
+    }
+
+    private void usageRecord(long owner,int source,LocalDateTime created,LocalDateTime deleted) {
+        db.update("""
+            INSERT INTO sb_record(user_id,title,source_type,zone_id,created_at,updated_at,deleted_at)
+            VALUES (?,'仅供汇总的合成内容',?,'Asia/Shanghai',?,?,?)
+            """,owner,source,created,created,deleted);
+    }
+
+    @Test void originalContentAndAttachmentsAreRestrictedToTheUserAndOwner() throws Exception {
+        var mini=new Browser();
+        String codeA="collection-fixture-a", codeB="collection-fixture-b";
+        var first=data(mini.post("/api/v1/auth/wechat",Map.of("code",codeA),false));
+        var second=data(mini.post("/api/v1/auth/wechat",Map.of("code",codeB),false));
+        long firstUser=first.path("user").path("id").asLong(), secondUser=second.path("user").path("id").asLong();
+        String a="Bearer "+first.path("token").asText(), b="Bearer "+second.path("token").asText();
+        try {
+            String image=data(mini.upload(a)).path("id").asText();
+            String marker="合成收纳明细验收", content="第一份私人原文：含 25% 标记", note="只在详情返回的备注";
+            String firstId=fixtureRecord(mini,a,Map.of("title",marker+"·图片","content",content,"note",note,
+                "sourceType",1,"zoneId","Asia/Shanghai","attachmentIds",List.of(image)));
+            String secondId=fixtureRecord(mini,b,Map.of("title",marker+"·录音","content","第二份私人原文","sourceType",0,"zoneId","Asia/Shanghai"));
+            long id=Long.parseLong(firstId), otherId=Long.parseLong(secondId), imageId=Long.parseLong(image);
+            var start=LocalDateTime.of(2025,6,1,16,0); // 北京时间次日 00:00
+            db.update("UPDATE sb_user SET nickname='附件测试用户甲' WHERE id=?",firstUser);
+            db.update("UPDATE sb_record SET created_at=?,recognized_data=?,recognition_override=?,is_favorite=TRUE WHERE id=?",
+                start,"{\"phone\":\"01012345678\"}","{\"phone\":\"01087654321\"}",id);
+            db.update("UPDATE sb_record SET created_at=?,status=2,source_type=2 WHERE id=?",start.minusNanos(1_000_000),otherId);
+            db.update("INSERT INTO sb_tag(user_id,name) VALUES (?,'纸质票据')",firstUser);
+            db.update("INSERT INTO sb_record_tag(user_id,record_id,tag_id) SELECT user_id,?,id FROM sb_tag WHERE user_id=?",id,firstUser);
+            db.update("UPDATE sb_attachment SET text_status='READY',extracted_text='票据合成 OCR' WHERE id=?",imageId);
+            String imageKey=db.queryForObject("SELECT stored_path FROM sb_attachment WHERE id=?",String.class,imageId);
+            String voiceKey=media.key("audio","mp3",clock.instant());
+            // 只验证字节流和 Range；不调用录音引擎，浏览器的解码另测。
+            byte[] voice={73,68,51,0,1,2,3,4,5,6};
+            media.write(voiceKey,voice);
+            db.update("""
+                INSERT INTO sb_attachment(user_id,record_id,upload_key,digest,kind,stored_path,mime_type,size_bytes,
+                    duration_ms,status,created_at,text_status,extracted_text)
+                VALUES (?,?,?,UNHEX(SHA2(?,256)),'voice',?,'audio/mpeg',?,1400,'BOUND',?,'READY','合成录音转写')
+                """,secondUser,otherId,UUID.randomUUID().toString(),voiceKey,voiceKey,voice.length,start);
+            String voiceId=db.queryForObject("SELECT CAST(id AS CHAR) FROM sb_attachment WHERE stored_path=?",String.class,voiceKey);
+
+            String search=API+"/records/search", detail=API+"/records/"+firstId, other=API+"/records/"+secondId;
+            String original=detail+"/attachments/"+image+"/content", thumb=original+"?variant=thumb";
+            String audio=other+"/attachments/"+voiceId+"/content";
+            String personal="/api/v1/records/"+firstId, personalImage="/api/v1/attachments/"+image+"/content";
+            var visitor=new Browser();
+            assertEquals(401,visitor.post(search,Map.of(),false).statusCode());
+            assertEquals(401,visitor.get(detail).statusCode());
+            assertEquals(401,visitor.get(thumb).statusCode());
+            assertEquals(401,mini.get(detail,a).statusCode());
+            assertEquals(401,mini.binary(original,a,null).statusCode());
+            assertEquals(200,mini.get(personal,a).statusCode());
+            assertEquals(404,mini.get(personal,b).statusCode());
+            assertEquals(404,mini.binary(personalImage,b,null).statusCode());
+
+            String viewerName="fixture-collection-viewer";
+            db.update("INSERT INTO sb_admin_account(username,password_hash,role,created_at) VALUES (?,?,'VIEWER',UTC_TIMESTAMP(3))",
+                viewerName,new BCryptPasswordEncoder(12).encode(READ_PASS));
+            var viewer=new Browser(); viewer.signIn(viewerName,READ_PASS);
+            assertEquals(403,viewer.post(search,Map.of("keyword",content),true).statusCode());
+            assertEquals(403,viewer.get(detail).statusCode());
+            assertEquals(403,viewer.binary(original,null,null).statusCode());
+            assertEquals(403,viewer.binary(thumb,null,null).statusCode());
+            assertEquals(403,viewer.binary(audio,null,"bytes=2-5").statusCode());
+            assertEquals(200,viewer.get(API+"/overview").statusCode());
+
+            var admin=new Browser(); admin.signIn(OWNER,PASSWORD);
+            assertEquals(401,admin.get(personal).statusCode());
+            assertEquals(403,admin.post(search,Map.of(),false).statusCode());
+            assertEquals(400,admin.post(search,Map.of("page",0),true).statusCode());
+            assertEquals(400,admin.post(search,Map.of("from","2025-06-03","to","2025-06-02"),true).statusCode());
+            var listResponse=admin.post(search,Map.of("keyword",marker,"size",1),true);
+            var list=data(listResponse);
+            assertEquals(2,list.path("total").asInt());
+            assertEquals(firstId,list.path("items").get(0).path("id").asText());
+            assertEquals(secondId,data(admin.post(search,Map.of("keyword",marker,"size",1,"page",2),true)).path("items").get(0).path("id").asText());
+            assertFalse(listResponse.body().contains(content) || listResponse.body().contains(OPENID_PREFIX));
+            var filtered=data(admin.post(search,Map.of("keyword","%","source","image","status","ACTIVE",
+                "from","2025-06-02","to","2025-06-02"),true));
+            assertEquals(1,filtered.path("total").asInt());
+            assertEquals(firstId,filtered.path("items").get(0).path("id").asText());
+            assertEquals(1,data(admin.post(search,Map.of("keyword","测试用户甲"),true)).path("total").asInt());
+            assertEquals(0,data(admin.post(search,Map.of("keyword",marker,"from","2025-06-02","source","voice"),true)).path("total").asInt());
+
+            var response=admin.get(detail);
+            var record=data(response);
+            assertEquals("no-store",response.headers().firstValue("Cache-Control").orElseThrow());
+            assertEquals(content,record.path("content").asText());
+            assertEquals(note,record.path("note").asText());
+            assertEquals("01012345678",record.at("/recognizedData/phone").asText());
+            assertEquals("01087654321",record.at("/recognitionOverride/phone").asText());
+            assertEquals("纸质票据",record.at("/tags/0").asText());
+            assertEquals("票据合成 OCR",record.at("/attachments/0/extractedText").asText());
+            assertTrue(record.at("/attachments/0/hasThumbnail").asBoolean());
+            assertFalse(response.body().contains(imageKey) || response.body().contains(OPENID_PREFIX));
+            var voiceDetail=admin.get(other);
+            assertEquals("合成录音转写",data(voiceDetail).at("/attachments/0/extractedText").asText());
+            assertFalse(voiceDetail.body().contains(voiceKey));
+
+            var originalFile=admin.binary(original,null,null);
+            assertEquals(200,originalFile.statusCode());
+            assertEquals("no-store",originalFile.headers().firstValue("Cache-Control").orElseThrow());
+            assertEquals("same-origin",originalFile.headers().firstValue("Cross-Origin-Resource-Policy").orElseThrow());
+            assertArrayEquals(mini.binary(personalImage,a,null).body(),originalFile.body());
+            var thumbnail=admin.binary(thumb,null,null);
+            assertEquals(200,thumbnail.statusCode());
+            assertArrayEquals(mini.binary(personalImage+"?variant=thumb",a,null).body(),thumbnail.body());
+            var range=admin.binary(audio,null,"bytes=2-5");
+            assertEquals(206,range.statusCode());
+            assertEquals("bytes 2-5/10",range.headers().firstValue("Content-Range").orElseThrow());
+            assertEquals("audio/mpeg",range.headers().firstValue("Content-Type").orElseThrow());
+            assertArrayEquals(new byte[]{51,0,1,2},range.body());
+            assertEquals(404,admin.get(other+"/attachments/"+image+"/content").statusCode());
+            assertEquals(404,admin.get(audio+"?variant=thumb").statusCode());
+
+            var now=LocalDateTime.ofInstant(clock.instant(),ZoneOffset.UTC);
+            db.update("UPDATE sb_record SET deleted_at=?,purge_after=? WHERE id=?",now,now.plusDays(30),id);
+            assertEquals("TRASH",data(admin.get(detail)).at("/record/status").asText());
+            assertEquals(200,admin.binary(original,null,null).statusCode());
+            db.update("UPDATE sb_record SET purge_requested_at=? WHERE id=?",now,id);
+            assertEquals(404,admin.get(detail).statusCode());
+            assertEquals(404,admin.binary(original,null,null).statusCode());
+            assertEquals(0,data(admin.post(search,Map.of("keyword",marker,"status","TRASH"),true)).path("total").asInt());
+            db.update("UPDATE sb_record SET purge_requested_at=NULL,purge_after=? WHERE id=?",now.minusSeconds(1),id);
+            assertEquals(404,admin.get(detail).statusCode());
+            assertEquals(404,admin.binary(thumb,null,null).statusCode());
+
+            for (String summary:List.of("/overview?days=7","/storage","/operations","/users")) {
+                String body=admin.get(API+summary).body();
+                assertFalse(body.contains(content) || body.contains(marker) || body.contains(imageKey) || body.contains(voiceKey));
+            }
+            for (String action:List.of("VIEW_RECORDS","VIEW_RECORD","VIEW_ATTACHMENT")) {
+                var audit=admin.get(API+"/audit?action="+action);
+                assertTrue(data(audit).path("total").asInt()>0);
+                assertFalse(audit.body().contains(content) || audit.body().contains(marker) || audit.body().contains(imageKey));
+                assertFalse(audit.body().contains("附件测试用户甲"));
+            }
+            assertEquals(200,admin.post(API+"/auth/logout",Map.of(),true).statusCode());
+            assertEquals(401,admin.binary(audio,null,"bytes=2-5").statusCode());
+        } finally {
+            // 真实注销接口回收本用例的合成记录；不影响同库的其它用例或业务数据。
+            try { assertTrue(data(mini.write("/api/v1/user/deletion",Map.of("code",codeA),a,null)).path("deleted").asBoolean()); }
+            finally { assertTrue(data(mini.write("/api/v1/user/deletion",Map.of("code",codeB),b,null)).path("deleted").asBoolean()); }
+        }
+    }
+
+    private String fixtureRecord(Browser mini,String bearer,Map<String,?> fields) throws Exception {
+        var response=mini.write("/api/v1/records",fields,bearer,UUID.randomUUID().toString());
+        assertEquals(201,response.statusCode());
+        return json.readTree(response.body()).at("/data/id").asText();
+    }
+
     @Test void versionedPublicationChangesMiniappWithoutLeakingCredentialsOrDroppingSessions() throws Exception {
         Browser mini=new Browser();
         var first=data(mini.post("/api/v1/auth/wechat",Map.of("code","existing"),false));
@@ -188,13 +379,20 @@ class WebAdminMySqlTest {
         assertEquals(201,created.statusCode());
         String record=json.readTree(created.body()).path("data").path("id").asText();
         Browser admin=new Browser(); admin.signIn(OWNER,PASSWORD);
-        var overview=data(admin.get(API+"/overview?days=7"));
+        var overviewResponse=admin.get(API+"/overview?days=7");
+        assertFalse(overviewResponse.body().contains(privateTitle));
+        var overview=data(overviewResponse);
         assertEquals(7,overview.path("days").size());
         assertTrue(overview.path("users").asInt()>=1);
         assertTrue(overview.path("newUsers").asInt()>=1);
         assertEquals(1,overview.path("images").asInt());
         assertEquals(1,overview.path("records").asInt());
         assertEquals(1,overview.path("newRecords").asInt());
+        var activity=overview.path("activity");
+        assertEquals(1,activity.path("savingUsers").asInt());
+        assertEquals(List.of(0,1,0),json.convertValue(activity.path("sources").findValues("count"),
+            new com.fasterxml.jackson.core.type.TypeReference<List<Integer>>() {}));
+        assertEquals("image",activity.path("sources").get(1).path("label").asText());
         String avatarUrl=API+"/users/"+userId+"/avatar";
         assertEquals(404,admin.get(avatarUrl).statusCode());
         // 用一次性测试库和媒体目录验证头像读取，不依赖微信或外部文件。
@@ -359,6 +557,12 @@ class WebAdminMySqlTest {
         HttpResponse<byte[]> getImage(String url) throws Exception {
             var request=builder(url).header("Accept","image/jpeg, */*;q=0.8").GET().build();
             return http.send(request,HttpResponse.BodyHandlers.ofByteArray());
+        }
+        HttpResponse<byte[]> binary(String url,String bearer,String range) throws Exception {
+            var request=builder(url).GET();
+            if (bearer!=null) request.header("Authorization",bearer);
+            if (range!=null) request.header("Range",range);
+            return http.send(request.build(),HttpResponse.BodyHandlers.ofByteArray());
         }
         HttpResponse<String> post(String url,Map<String,?> body,boolean checked) throws Exception {
             var request=builder(url).header("Content-Type","application/json").POST(HttpRequest.BodyPublishers.ofString(json.writeValueAsString(body)));

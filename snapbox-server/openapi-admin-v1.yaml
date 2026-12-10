@@ -2,7 +2,7 @@ openapi: 3.0.3
 info:
   title: SnapBox 私有管理 API
   version: 1.0.0
-  description: 浏览器从同一源调用；不接受小程序 Bearer。所有写接口都需 X-CSRF-Token。凭据和密码仅作为写入输入，不进入响应或日志。
+  description: 浏览器从同一源调用；不接受小程序 Bearer。所有 POST 都需 X-CSRF-Token。凭据和密码仅作为写入输入，不进入响应或日志。
 servers:
   - url: /admin-api/v1
 security:
@@ -60,7 +60,11 @@ paths:
       parameters:
         - { name: days, in: query, schema: { type: integer, enum: [7, 14, 30, 90], default: 14 } }
       responses:
-        '200': { description: 'data 包含用户、新增、在库收纳、图片、录音、识别积压和提醒异常数，days[] 为 date/users/records' }
+        '200':
+          description: >-
+            data 包含用户、新增、在库收纳、图片、录音、识别积压和提醒异常数，days[] 为 date/users/records。
+            activity.savingUsers 为区间内有新增收纳的去重用户数；activity.sources 为来源 label（text/image/voice）及 count。
+            来源与新增趋势同按北京时间的创建日期统计，包含仍在回收站的记录，不返回任何收纳内容。
         '401': { $ref: '#/components/responses/Error' }
   /users:
     get:
@@ -95,6 +99,84 @@ paths:
         '401': { $ref: '#/components/responses/Error' }
         '403': { $ref: '#/components/responses/Error' }
         '404': { $ref: '#/components/responses/Error' }
+  /records/search:
+    post:
+      operationId: adminSearchRecords
+      summary: 管理者按条件分页查询各账号的收纳明细
+      description: 仅 OWNER；关键词不放在 URL。包括可恢复的回收站记录，不包括已申请永久删除、已超保留期或待注销的数据。成功查询写入审计，但不记录关键词。
+      parameters: [{ $ref: '#/components/parameters/Csrf' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                page: { type: integer, minimum: 1, maximum: 10000, default: 1 }
+                size: { type: integer, minimum: 1, maximum: 100, default: 20 }
+                keyword: { type: string, maxLength: 120, description: 按文字片段匹配标题、正文、备注或昵称，不使用通配符 }
+                source: { $ref: '#/components/schemas/RecordSource' }
+                status: { $ref: '#/components/schemas/RecordStatus' }
+                from: { type: string, format: date, description: 北京时间保存起始日 }
+                to: { type: string, format: date, description: 北京时间保存截止日（含） }
+      responses:
+        '200':
+          description: 按保存时间与 ID 倒序，列表不含正文、识别结果或文件路径
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Envelope'
+                  - properties:
+                      data:
+                        type: object
+                        required: [items, total, page, size]
+                        properties:
+                          items: { type: array, items: { $ref: '#/components/schemas/RecordSummary' } }
+                          total: { type: integer, format: int64 }
+                          page: { type: integer }
+                          size: { type: integer }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+  /records/{id}:
+    get:
+      operationId: adminRecordDetail
+      summary: 管理者读取收纳原文、识别结果和附件信息
+      parameters:
+        - { $ref: '#/components/parameters/RecordId' }
+      responses:
+        '200':
+          description: 仅 OWNER；敏感响应不缓存，打开详情记录审计
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Envelope'
+                  - properties:
+                      data: { $ref: '#/components/schemas/RecordDetail' }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+  /records/{id}/attachments/{attachmentId}/content:
+    get:
+      operationId: adminRecordAttachment
+      summary: 管理者读取关联的私有图片或录音
+      description: 仅 OWNER、需要管理 Cookie、无公开媒体链接；校验附件仍绑定在该记录上。原件与缩略图访问均写入审计。
+      parameters:
+        - { $ref: '#/components/parameters/RecordId' }
+        - { name: attachmentId, in: path, required: true, schema: { type: integer, format: int64, minimum: 1 } }
+        - { name: variant, in: query, schema: { type: string, enum: [original, thumb], default: original } }
+        - { name: Range, in: header, schema: { type: string }, description: 浏览器播放和拖动录音时使用的字节范围 }
+      responses:
+        '200': { $ref: '#/components/responses/RecordMedia' }
+        '206': { $ref: '#/components/responses/RecordMedia' }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '416': { description: 所请求的字节范围无效 }
   /storage:
     get:
       operationId: adminStorage
@@ -198,7 +280,7 @@ paths:
         - { $ref: '#/components/parameters/Size' }
         - name: action
           in: query
-          schema: { type: string, enum: [LOGIN, LOGOUT, REAUTH, VERIFY_WECHAT, PUBLISH_CONFIG, ROLLBACK_CONFIG] }
+          schema: { type: string, enum: [LOGIN, LOGOUT, REAUTH, VERIFY_WECHAT, PUBLISH_CONFIG, ROLLBACK_CONFIG, VIEW_RECORDS, VIEW_RECORD, VIEW_ATTACHMENT] }
       responses:
         '200': { description: 'data 为分页结构；items 仅含 id/operator/action/outcome/version/summary/requestId/createdAt' }
         '401': { $ref: '#/components/responses/Error' }
@@ -206,10 +288,21 @@ components:
   securitySchemes:
     AdminSession: { type: apiKey, in: cookie, name: SNAPBOX_ADMIN_SESSION }
   parameters:
+    RecordId: { name: id, in: path, required: true, schema: { type: integer, format: int64, minimum: 1 } }
     Csrf: { name: X-CSRF-Token, in: header, required: true, schema: { type: string } }
     Page: { name: page, in: query, schema: { type: integer, minimum: 1, maximum: 10000, default: 1 } }
     Size: { name: size, in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 20 } }
   responses:
+    RecordMedia:
+      description: 私有附件或字节范围，单范围响应附带 Content-Range
+      headers:
+        Cache-Control: { schema: { type: string, enum: [no-store] } }
+        Cross-Origin-Resource-Policy: { schema: { type: string, enum: [same-origin] } }
+      content:
+        image/jpeg: { schema: { type: string, format: binary } }
+        image/png: { schema: { type: string, format: binary } }
+        audio/mpeg: { schema: { type: string, format: binary } }
+        multipart/byteranges: { schema: { type: string, format: binary } }
     Error:
       description: 脱敏业务错误（响应带 requestId）
       content: { application/json: { schema: { $ref: '#/components/schemas/Envelope' } } }
@@ -227,6 +320,50 @@ components:
                 properties:
                   data: { $ref: '#/components/schemas/SettingsView' }
   schemas:
+    RecordSource: { type: string, enum: [text, image, voice] }
+    RecordStatus: { type: string, enum: [ACTIVE, DONE, ARCHIVED, TRASH] }
+    RecordSummary:
+      type: object
+      required: [id, title, nickname, contentType, source, status, favorite, createdAt]
+      properties:
+        id: { type: string, pattern: '^[0-9]{1,19}$' }
+        title: { type: string }
+        nickname: { type: string, nullable: true }
+        contentType: { type: integer, minimum: 0, maximum: 7 }
+        source: { $ref: '#/components/schemas/RecordSource' }
+        status: { $ref: '#/components/schemas/RecordStatus' }
+        favorite: { type: boolean }
+        createdAt: { type: string, format: date-time }
+    RecordDetail:
+      type: object
+      properties:
+        record: { $ref: '#/components/schemas/RecordSummary' }
+        content: { type: string, nullable: true }
+        note: { type: string, nullable: true }
+        recognizedData: { type: object, nullable: true, additionalProperties: { type: string } }
+        recognitionOverride: { type: object, nullable: true, additionalProperties: { type: string } }
+        zoneId: { type: string }
+        updatedAt: { type: string, format: date-time }
+        deletedAt: { type: string, format: date-time, nullable: true }
+        purgeAfter: { type: string, format: date-time, nullable: true }
+        remindAt: { type: string, format: date-time, nullable: true }
+        reminderRepeat: { type: string, enum: [once, daily, weekly, monthly] }
+        reminderZone: { type: string, nullable: true }
+        deliveryStatus: { type: string, nullable: true }
+        tags: { type: array, items: { type: string } }
+        attachments: { type: array, items: { $ref: '#/components/schemas/RecordAttachment' } }
+    RecordAttachment:
+      type: object
+      properties:
+        id: { type: string, pattern: '^[0-9]{1,19}$' }
+        kind: { type: string, enum: [image, voice] }
+        bytes: { type: integer, format: int64 }
+        width: { type: integer }
+        height: { type: integer }
+        durationMs: { type: integer }
+        hasThumbnail: { type: boolean }
+        textStatus: { type: string, enum: [NONE, PENDING, RUNNING, READY, EMPTY, FAILED] }
+        extractedText: { type: string, nullable: true }
     Envelope:
       type: object
       required: [code, message, data, requestId]

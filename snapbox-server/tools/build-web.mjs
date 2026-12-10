@@ -58,7 +58,7 @@ export function prepare(root, classes) {
   for (const dir of dirs) if (stat(dir)) checkedTree(root, dir);
   for (const file of files) rmSync(file, { force: true });
   for (const dir of dirs) rmSync(dir, { recursive: true, force: true });
-  return { root, project, dist, staticRoot };
+  return { root, project, dist, staticRoot, outputRoot };
 }
 export function verifyDist({ root, dist }) {
   safeDirectory(root, dist);
@@ -77,11 +77,17 @@ export function verifyDist({ root, dist }) {
 }
 export function stage(plan) {
   verifyDist(plan);
-  const { root, dist, staticRoot } = plan;
-  mkdirSync(safeDirectory(root, staticRoot), { recursive: true });
-  cpSync(path.join(dist, 'assets'), safe(root, path.join(staticRoot, 'assets')), { recursive: true, errorOnExist: true, force: false });
-  // 资源成功复制后最后提交入口文件：失败不能留下指向旧资源的可访问首页。
-  cpSync(path.join(dist, 'index.html'), safe(root, path.join(staticRoot, 'index.html')), { errorOnExist: true, force: false });
+  const { root, dist, staticRoot, outputRoot } = plan;
+  // 打包准备阶段已过常规资源复制，必须同步更新本次入包的 classes/static。
+  const destinations = [staticRoot, outputRoot];
+  for (const directory of destinations) {
+    mkdirSync(safeDirectory(root, directory), { recursive: true });
+    cpSync(path.join(dist, 'assets'), safeDirectory(root, path.join(directory, 'assets')), { recursive: true, errorOnExist: true, force: false });
+  }
+  // 两处资源都复制完成后，再写入入口文件。
+  for (const directory of destinations) {
+    cpSync(path.join(dist, 'index.html'), safeFile(root, path.join(directory, 'index.html')), { errorOnExist: true, force: false });
+  }
 }
 function npm(project, args) {
   // Windows npm 是 .cmd；这里仅传固定的构建命令，不把路径或用户输入拼进命令。
@@ -104,7 +110,7 @@ function build(classes) {
   npm(plan.project, ['test']);
   npm(plan.project, ['run', 'build']);
   stage(plan);
-  console.log('Web 已构建，入口和哈希资源已复制到后端 static/ 根目录。');
+  console.log('Web 已构建，入口和哈希资源已同步到源码及 Maven 输出的 static/ 根目录。');
 }
 function verifyJar(jarFile) {
   if (!jarFile || !stat(jarFile)?.isFile()) throw new Error('未找到完成打包的 JAR');

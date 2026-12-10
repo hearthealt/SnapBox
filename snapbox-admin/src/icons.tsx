@@ -1,13 +1,14 @@
 import {
-  AppstoreOutlined, AuditOutlined, BellOutlined, DashboardOutlined, HddOutlined, InboxOutlined,
+  AppstoreOutlined, AudioOutlined, AuditOutlined, BellOutlined, DashboardOutlined, DatabaseOutlined, ExpandOutlined, FileTextOutlined, HddOutlined, InboxOutlined,
   KeyOutlined, LineChartOutlined, LogoutOutlined, MenuFoldOutlined, MenuOutlined, MenuUnfoldOutlined,
-  PictureOutlined, ReloadOutlined, RightOutlined, SearchOutlined, SettingOutlined, TeamOutlined, UserOutlined,
+  PictureOutlined, ReloadOutlined, RightOutlined, ScanOutlined, SearchOutlined, SettingOutlined, StarFilled, TeamOutlined, UserOutlined,
 } from '@ant-design/icons';
 
 const icons = {
-  overview: AppstoreOutlined, users: TeamOutlined, storage: InboxOutlined, operations: DashboardOutlined,
+  overview: AppstoreOutlined, users: TeamOutlined, storage: InboxOutlined, operations: DashboardOutlined, records: FileTextOutlined,
   settings: SettingOutlined, audit: AuditOutlined, 'chevron-right': RightOutlined, user: UserOutlined,
   image: PictureOutlined, trend: LineChartOutlined, bell: BellOutlined, disk: HddOutlined, key: KeyOutlined,
+  voice: AudioOutlined, database: DatabaseOutlined, scan: ScanOutlined, expand: ExpandOutlined, star: StarFilled,
   refresh: ReloadOutlined, menu: MenuOutlined, 'sidebar-collapse': MenuFoldOutlined, 'sidebar-expand': MenuUnfoldOutlined,
   signout: LogoutOutlined, search: SearchOutlined,
 };

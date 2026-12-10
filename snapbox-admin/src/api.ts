@@ -14,7 +14,7 @@ export async function request<T>(path: string, init: { body?: unknown; signal?: 
   const write = init.body !== undefined;
   const headers: Record<string, string> = { Accept: 'application/json' };
   if (write) {
-    if (!csrf) await fetchCsrf();
+    if (!csrf) await fetchCsrf(init.signal);
     headers['Content-Type'] = 'application/json';
     headers['X-CSRF-Token'] = csrf;
   }
@@ -30,11 +30,11 @@ export async function request<T>(path: string, init: { body?: unknown; signal?: 
   }
   return data.data;
 }
-export async function fetchCsrf() {
-  const value = await request<{csrfToken: string}>('/auth/csrf');
+export async function fetchCsrf(signal?: AbortSignal) {
+  const value = await request<{csrfToken: string}>('/auth/csrf', { signal });
   setCsrf(value.csrfToken);
 }
 export function statusText(error: unknown) {
-  if (error instanceof ApiError) return error.requestId ? `${error.message}（${error.requestId}）` : error.message;
+  if (error instanceof ApiError) return error.message;
   return '无法连接管理接口，请检查网络后重试';
 }
